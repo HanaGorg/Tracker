@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <!-- UTF-8 lets the page show any language, including Russian -->
+  <meta charset="UTF-8">
+  <!-- Makes the page fit nicely on small screens too -->
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>My To-Do</title>
+
+  <!-- ===== PWA parts: these make the page installable as an app ===== -->
+  <!-- The manifest: the app's "ID card" (name, icon, colors) -->
+  <link rel="manifest" href="manifest.json">
+  <!-- Color of the phone's top bar -->
+  <meta name="theme-color" content="#3b6ef5">
+  <!-- iPhone reads these instead of (or in addition to) the manifest -->
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="To-Do">
+
+  <!-- ============ CSS: how things LOOK ============ -->
+  <style>
+    body {
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: #f4f4f6;
+      color: #222;
+      margin: 0;
+      padding: 24px 12px;
+      /* Keep content clear of the iPhone notch/status bar when installed */
+      padding-top: max(24px, env(safe-area-inset-top));
+    }
+    main {
+      max-width: 520px;
+      margin: 0 auto;
+      background: white;
+      border-radius: 12px;
+      padding: 20px 24px;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+    }
+    h1 { margin: 0; }
+    #today-date { color: #777; margin: 4px 0 16px; }
+
+    form { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    input[type="text"] {
+      flex: 1;
+      padding: 8px 10px;
+      font-size: 16px;
+      border: 1px solid #ccc;
+      border-radius: 6px;
+    }
+    input[type="number"] { width: 60px; padding: 6px; font-size: 16px; }
+    button {
+      padding: 8px 14px;
+      font-size: 16px;
+      border: none;
+      border-radius: 6px;
+      background: #3b6ef5;
+      color: white;
+      cursor: pointer;
+    }
+
+    ul { list-style: none; padding: 0; margin: 16px 0; }
+    li {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 4px;
+      border-bottom: 1px solid #eee;
+    }
+    li input[type="checkbox"] { width: 20px; height: 20px; cursor: pointer; }
+    li .title { flex: 1; }
+
+    /* The strikethrough effect for finished tasks */
+    li.done .title { text-decoration: line-through; color: #aaa; }
+
+    /* Small grey label like "every 2 days" */
+    .tag { font-size: 12px; color: #888; background: #f0f0f0; padding: 2px 6px; border-radius: 4px; }
+
+    /* Small delete button */
+    .delete { background: none; color: #c44; padding: 0 6px; font-size: 18px; }
+
+    details { margin-top: 24px; }
+    summary { cursor: pointer; font-weight: 600; }
+    .empty { color: #999; font-style: italic; }
+  </style>
+</head>
+<body>
+
+  <!-- ============ HTML: what is ON the page ============ -->
+  <main>
+    <h1>Today</h1>
+    <p id="today-date"></p>
+
+    <!-- The text bar for today's to-dos -->
+    <form id="add-form">
+      <input id="new-task" type="text" placeholder="Add a to-do for today..." autocomplete="off">
+      <button type="submit">Add</button>
+    </form>
+
+    <!-- The list gets filled in by JavaScript below -->
+    <ul id="todo-list"></ul>
+
+    <!-- The pool of recurring tasks (click to open/close) -->
+    <details>
+      <summary>Recurring tasks (the pool)</summary>
+      <ul id="pool-list"></ul>
+      <form id="pool-form">
+        <input id="pool-title" type="text" placeholder="Task name" autocomplete="off">
+        every <input id="pool-days" type="number" min="1" value="2"> days
+        <button type="submit">Add to pool</button>
+      </form>
+    </details>
+  </main>
+
+  <!-- ============ JavaScript: what the page DOES ============ -->
+  <script>
+    // The name of the "drawer" in the browser's storage where we keep everything.
+    const STORAGE_KEY = "myTodoApp";
+
+    // ---------- Small helper functions ----------
+
+    // Today's date as text, like "2026-12-03".
+    // We use text because it is easy to save and easy to compare.
+    function todayString() {
+      const d = new Date();
+      const year = d.getFullYear();
+      const month = String(d.getMonth() + 1).padStart(2, "0"); // months start at 0 in JS, so +1
+      const day = String(d.getDate()).padStart(2, "0");
+      return `${year}-${month}-${day}`;
+    }
+
+    // How many days from date A to date B (both "YYYY-MM-DD").
+    function daysBetween(a, b) {
+      const [y1, m1, d1] = a.split("-").map(Number);
+      const [y2, m2, d2] = b.split("-").map(Number);
+      const msPerDay = 24 * 60 * 60 * 1000;
+      return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / msPerDay);
+    }
+
+    // A unique id for each task, so we can tell tasks with the same name apart.
+    function makeId() {
+      return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    }
+
+    // ---------- Saving and loading ----------
+
+    // Load our data from the browser's storage.
+    // The first time ever, there's nothing saved, so we start with your two pool tasks.
+    function loadData() {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        return JSON.parse(saved); // turn saved text back into a JavaScript object
+      }
+      return {
+        pool: [
+          { id: makeId(), title: "помыть посуду", everyDays: 2, lastDone: null, previousLastDone: null, doneAt: 0 },
+          { id: makeId(), title: "помыться",      everyDays: 2, lastDone: null, previousLastDone: null, doneAt: 0 }
+        ],
+        tasks: [] // one-off to-dos you type in the text bar
+      };
+    }
+
+    // Save everything. Storage can only hold text, so we turn the object into JSON text first.
+    function saveData() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    }
+
+    // All the app's data lives in this one variable while the page is open.
+    let data = loadData();
+
+    // ---------- The rules ----------
+
+    // A recurring task is "due" if it was never done,
+    // or if at least `everyDays` days have passed since it was last done.
+    // If you skip it, it stays on the list until you do it.
+    function isDue(poolItem, today) {
+      if (poolItem.lastDone === null) return true;
+      return daysBetween(poolItem.lastDone, today) >= poolItem.everyDays;
+    }
+
+    // ---------- Drawing the page ----------
+
+    function render() {
+      const today = todayString();
+      document.getElementById("today-date").textContent = today;
+
+      // 1. Collect everything that belongs on today's list into one array.
+      const items = [];
+
+      for (const p of data.pool) {
+        const doneToday = p.lastDone === today;
+        if (doneToday || isDue(p, today)) {
+          items.push({
+            title: p.title,
+            done: doneToday,
+            doneAt: p.doneAt,
+            tag: `every ${p.everyDays} day${p.everyDays === 1 ? "" : "s"}`,
+            onToggle: () => toggleRecurring(p, today),
+            onDelete: null // recurring tasks are removed from the pool section instead
+          });
+        }
+      }
+
+      for (const t of data.tasks) {
+        // Show: tasks added today, unfinished tasks from earlier days (carried over),
+        // and tasks finished today. Tasks finished on earlier days disappear.
+        if (t.date === today || !t.done || t.doneDate === today) {
+          items.push({
+            title: t.title,
+            done: t.done,
+            doneAt: t.doneAt,
+            tag: t.date !== today ? `from ${t.date}` : "",
+            onToggle: () => toggleTask(t, today),
+            onDelete: () => deleteTask(t)
+          });
+        }
+      }
+
+      // 2. Sort: unfinished first, finished at the bottom
+      //    (the most recently finished one goes to the very bottom).
+      items.sort((a, b) => {
+        if (a.done !== b.done) return a.done ? 1 : -1;
+        if (a.done) return a.doneAt - b.doneAt;
+        return 0; // keep unfinished ones in their original order
+      });
+
+      // 3. Turn each item into a line on the page.
+      const list = document.getElementById("todo-list");
+      list.innerHTML = ""; // clear the old list first
+      if (items.length === 0) {
+        list.innerHTML = '<li class="empty">Nothing to do today 🎉</li>';
+      }
+      for (const item of items) {
+        const li = document.createElement("li");
+        if (item.done) li.classList.add("done"); // the CSS rule "li.done" adds the strikethrough
+
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.checked = item.done;
+        box.addEventListener("change", item.onToggle);
+
+        const title = document.createElement("span");
+        title.className = "title";
+        title.textContent = item.title;
+
+        li.append(box, title);
+
+        if (item.tag) {
+          const tag = document.createElement("span");
+          tag.className = "tag";
+          tag.textContent = item.tag;
+          li.append(tag);
+        }
+        if (item.onDelete) {
+          const del = document.createElement("button");
+          del.className = "delete";
+          del.textContent = "×";
+          del.title = "Delete";
+          del.addEventListener("click", item.onDelete);
+          li.append(del);
+        }
+        list.append(li);
+      }
+
+      renderPool();
+    }
+
+    function renderPool() {
+      const list = document.getElementById("pool-list");
+      list.innerHTML = "";
+      for (const p of data.pool) {
+        const li = document.createElement("li");
+        const title = document.createElement("span");
+        title.className = "title";
+        title.textContent = p.title;
+
+        const tag = document.createElement("span");
+        tag.className = "tag";
+        tag.textContent = `every ${p.everyDays} day${p.everyDays === 1 ? "" : "s"}` +
+                          (p.lastDone ? ` · last done ${p.lastDone}` : " · never done");
+
+        const del = document.createElement("button");
+        del.className = "delete";
+        del.textContent = "×";
+        del.title = "Remove from pool";
+        del.addEventListener("click", () => {
+          data.pool = data.pool.filter(x => x.id !== p.id);
+          saveData();
+          render();
+        });
+
+        li.append(title, tag, del);
+        list.append(li);
+      }
+    }
+
+    // ---------- What happens when you click things ----------
+
+    function toggleRecurring(p, today) {
+      if (p.lastDone === today) {
+        // Un-ticking: go back to the date it was done before today.
+        p.lastDone = p.previousLastDone;
+      } else {
+        // Ticking: remember the old date (in case you un-tick), then mark done today.
+        p.previousLastDone = p.lastDone;
+        p.lastDone = today;
+        p.doneAt = Date.now();
+      }
+      saveData();
+      render();
+    }
+
+    function toggleTask(t, today) {
+      t.done = !t.done;
+      t.doneDate = t.done ? today : null;
+      t.doneAt = t.done ? Date.now() : 0;
+      saveData();
+      render();
+    }
+
+    function deleteTask(t) {
+      data.tasks = data.tasks.filter(x => x.id !== t.id);
+      saveData();
+      render();
+    }
+
+    // The text bar: pressing Enter or clicking "Add" submits the form.
+    document.getElementById("add-form").addEventListener("submit", (event) => {
+      event.preventDefault(); // stop the browser from reloading the page (its default for forms)
+      const input = document.getElementById("new-task");
+      const text = input.value.trim();
+      if (text === "") return; // ignore empty input
+      data.tasks.push({ id: makeId(), title: text, date: todayString(), done: false, doneDate: null, doneAt: 0 });
+      input.value = "";
+      saveData();
+      render();
+    });
+
+    // Adding a new recurring task to the pool.
+    document.getElementById("pool-form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      const titleInput = document.getElementById("pool-title");
+      const daysInput = document.getElementById("pool-days");
+      const title = titleInput.value.trim();
+      const everyDays = parseInt(daysInput.value, 10);
+      if (title === "" || !(everyDays >= 1)) return;
+      data.pool.push({ id: makeId(), title, everyDays, lastDone: null, previousLastDone: null, doneAt: 0 });
+      titleInput.value = "";
+      saveData();
+      render();
+    });
+
+    // Draw the page for the first time.
+    render();
+
+    // If the date changes while the app stays open (e.g. after midnight),
+    // redraw when you come back to it, so the right tasks appear.
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) render();
+    });
+
+    // ---------- PWA: start the service worker ----------
+    // Service workers only work on https:// (or localhost), not on file:///.
+    // So when you double-click the file on your PC, this part simply does nothing.
+    if ("serviceWorker" in navigator && location.protocol !== "file:") {
+      navigator.serviceWorker.register("sw.js");
+    }
+  </script>
+</body>
+</html>
