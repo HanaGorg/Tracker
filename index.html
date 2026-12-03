@@ -152,10 +152,7 @@
         return JSON.parse(saved); // turn saved text back into a JavaScript object
       }
       return {
-        pool: [
-          { id: makeId(), title: "помыть посуду", everyDays: 2, lastDone: null, previousLastDone: null, doneAt: 0 },
-          { id: makeId(), title: "помыться",      everyDays: 2, lastDone: null, previousLastDone: null, doneAt: 0 }
-        ],
+        pool: [], // empty: add your recurring tasks in the app itself
         tasks: [] // one-off to-dos you type in the text bar
       };
     }
