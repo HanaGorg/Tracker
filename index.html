@@ -18,557 +18,130 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="To-Do">
 
-  <!-- ============ CSS: how things LOOK ============ -->
-  <style>
-    body {
-      font-family: "Segoe UI", system-ui, sans-serif;
-      background: #f4f4f6;
-      color: #222;
-      margin: 0;
-      padding: 24px 12px;
-      /* Keep content clear of the iPhone notch/status bar when installed */
-      padding-top: max(24px, env(safe-area-inset-top));
-    }
-    main {
-      max-width: 520px;
-      margin: 0 auto;
-      background: white;
-      border-radius: 12px;
-      padding: 20px 24px;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
-    }
-    h1 { margin: 0; }
-    #today-date { color: #777; margin: 4px 0 16px; }
-
-    form { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-    input[type="text"] {
-      flex: 1;
-      padding: 8px 10px;
-      font-size: 16px;
-      border: 1px solid #ccc;
-      border-radius: 6px;
-    }
-    input[type="number"] { width: 60px; padding: 6px; font-size: 16px; }
-    button {
-      padding: 8px 14px;
-      font-size: 16px;
-      border: none;
-      border-radius: 6px;
-      background: #3b6ef5;
-      color: white;
-      cursor: pointer;
-    }
-
-    ul { list-style: none; padding: 0; margin: 16px 0; }
-    li {
-      position: relative;   /* so the Delete button can sit behind the row */
-      overflow: hidden;     /* hide the Delete button until the row slides */
-      border-bottom: 1px solid #eee;
-    }
-    /* The visible line of a task. It slides left to uncover the Delete button. */
-    .row {
-      position: relative;
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      min-height: 44px;
-      padding: 4px;
-      background: white;          /* covers the Delete button behind it */
-      transition: transform 0.2s; /* smooth slide when you let go */
-      touch-action: pan-y;        /* up/down still scrolls the page; left/right is ours */
-    }
-    .row.dragging { transition: none; } /* follow the finger exactly while dragging */
-
-    /* Big enough to tap with a finger (phones need ~44px) */
-    .row input[type="checkbox"] { width: 26px; height: 26px; margin: 9px; flex-shrink: 0; cursor: pointer; }
-    .row .title { flex: 1; }
-
-    /* The strikethrough effect for finished tasks */
-    li.done .title { text-decoration: line-through; color: #aaa; }
-
-    /* Small grey label like "every 2 days" */
-    .tag { font-size: 12px; color: #888; background: #f0f0f0; padding: 2px 6px; border-radius: 4px; }
-
-    /* The age box: green when new, then darker and darker red (color set in JavaScript) */
-    .age { width: 14px; height: 14px; border-radius: 3px; flex-shrink: 0; margin-right: 6px; }
-    li.done .age { opacity: 0.3; }
-
-    /* The red Delete button hidden behind each row */
-    .swipe-delete {
-      position: absolute; top: 0; right: 0; bottom: 0;
-      width: 80px;
-      border-radius: 0;
-      background: #d33;
-    }
-
-    details { margin-top: 24px; }
-    summary { cursor: pointer; font-weight: 600; }
-    .empty { color: #999; font-style: italic; padding: 12px 4px; }
-
-    /* Backup buttons: quieter than the main blue buttons */
-    .backup { display: flex; gap: 8px; margin-top: 24px; }
-    .backup button { background: #eee; color: #444; min-height: 44px; flex: 1; }
-  </style>
+  <!-- How things LOOK -->
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
-  <!-- ============ HTML: what is ON the page ============ -->
-  <main>
-    <h1>Today</h1>
-    <p id="today-date"></p>
+  <!-- ============ Top bar ============ -->
+  <header class="topbar">
+    <button id="menu-btn" type="button" aria-label="Open menu">☰</button>
+    <span id="topbar-title">Tasks</span>
+  </header>
 
-    <!-- The text bar for today's to-dos -->
-    <form id="add-form">
-      <input id="new-task" type="text" placeholder="Add a to-do for today..." autocomplete="off">
-      <button type="submit">Add</button>
-    </form>
+  <!-- ============ Side menu ============ -->
+  <!-- The dark layer behind the menu; tapping it closes the menu -->
+  <div id="overlay" class="overlay" hidden></div>
 
-    <!-- The list gets filled in by JavaScript below -->
-    <ul id="todo-list"></ul>
+  <nav id="drawer" class="drawer" aria-label="Sections">
+    <button type="button" class="nav-item" data-view="tasks">Tasks</button>
 
-    <!-- The pool of recurring tasks (click to open/close) -->
-    <details>
-      <summary>Recurring tasks (the pool)</summary>
-      <ul id="pool-list"></ul>
-      <form id="pool-form">
-        <input id="pool-title" type="text" placeholder="Task name" autocomplete="off">
-        every <input id="pool-days" type="number" min="1" value="2"> days
-        <button type="submit">Add to pool</button>
-      </form>
-    </details>
-
-    <!-- Backup: save everything to a file, or load it back from one -->
-    <div class="backup">
-      <button type="button" id="export-btn">Export backup</button>
-      <button type="button" id="import-btn">Import backup</button>
-      <!-- Hidden file picker; the Import button opens it -->
-      <input type="file" id="import-file" hidden>
+    <!-- "Lists" opens/closes its sub-items with the + / − sign -->
+    <button type="button" class="nav-item" id="lists-toggle" aria-expanded="false">
+      Lists <span class="nav-icon" id="lists-icon">+</span>
+    </button>
+    <div class="nav-sub" id="lists-sub" hidden>
+      <button type="button" class="nav-item" data-view="list" data-list="anime">Anime</button>
+      <button type="button" class="nav-item" data-view="list" data-list="films">Films</button>
+      <button type="button" class="nav-item" data-view="list" data-list="series">Series</button>
+      <button type="button" class="nav-item" data-view="list" data-list="games">Games</button>
     </div>
-  </main>
+
+    <div class="nav-bottom">
+      <button type="button" class="nav-item" data-view="settings">Settings</button>
+    </div>
+  </nav>
+
+  <!-- ============ The sections (only one is visible at a time) ============ -->
+  <div class="page">
+    <main>
+
+      <!-- ===== Tasks ===== -->
+      <section id="view-tasks" class="view">
+        <h1>Today</h1>
+        <p id="today-date"></p>
+
+        <!-- The text bar for today's to-dos -->
+        <form id="add-form">
+          <input id="new-task" type="text" placeholder="Add a to-do for today..." autocomplete="off">
+          <button type="submit">Add</button>
+        </form>
+
+        <!-- The list gets filled in by tasks.js -->
+        <ul id="todo-list"></ul>
+
+        <!-- The pool of recurring tasks (click to open/close) -->
+        <details>
+          <summary>Recurring tasks (the pool)</summary>
+          <ul id="pool-list"></ul>
+          <form id="pool-form">
+            <input id="pool-title" type="text" placeholder="Task name" autocomplete="off">
+            every <input id="pool-days" type="number" min="1" value="2"> days
+            <button type="submit">Add to pool</button>
+          </form>
+        </details>
+      </section>
+
+      <!-- ===== Lists (Anime / Films / Series / Games) ===== -->
+      <section id="view-list" class="view" hidden>
+        <!-- Jump between the four lists without opening the menu -->
+        <nav class="list-tabs" aria-label="Lists">
+          <button type="button" class="list-tab" data-list="anime">Anime</button>
+          <button type="button" class="list-tab" data-list="films">Films</button>
+          <button type="button" class="list-tab" data-list="series">Series</button>
+          <button type="button" class="list-tab" data-list="games">Games</button>
+        </nav>
+        <p class="hint">This list is coming in the next stages.</p>
+      </section>
+
+      <!-- ===== Settings ===== -->
+      <section id="view-settings" class="view" hidden>
+        <h2>API keys</h2>
+        <p class="hint">
+          Needed to look up films and series (TMDB) and games (RAWG).
+          Anime (AniList) needs no key. Keys are saved only on this device.
+        </p>
+        <label class="field">TMDB key
+          <input id="key-tmdb" type="text" autocomplete="off" spellcheck="false">
+          <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">Get a TMDB key</a>
+        </label>
+        <label class="field">RAWG key
+          <input id="key-rawg" type="text" autocomplete="off" spellcheck="false">
+          <a href="https://rawg.io/apidocs" target="_blank" rel="noopener">Get a RAWG key</a>
+        </label>
+        <button type="button" id="keys-save">Save and test keys</button>
+        <p id="keys-status" class="status"></p>
+
+        <h2>Backup</h2>
+        <p class="hint">Tasks and all lists in one file. API keys are not included.</p>
+        <div class="buttons">
+          <button type="button" id="export-btn">Export backup</button>
+          <button type="button" id="import-btn">Import backup</button>
+        </div>
+        <!-- Hidden file picker; the Import button opens it -->
+        <input type="file" id="import-file" hidden>
+
+        <h2>Storage</h2>
+        <p id="storage-status" class="status">Checking…</p>
+
+        <h2>Credits</h2>
+        <ul class="credits">
+          <li>Film and series data: <a href="https://www.themoviedb.org" target="_blank" rel="noopener">TMDB</a>.
+            This product uses the TMDB API but is not endorsed or certified by TMDB.</li>
+          <li>Anime data: <a href="https://anilist.co" target="_blank" rel="noopener">AniList</a>.</li>
+          <li>Game data: <a href="https://rawg.io" target="_blank" rel="noopener">RAWG</a>.</li>
+          <li>Game prices: <a href="https://www.cheapshark.com" target="_blank" rel="noopener">CheapShark</a>.</li>
+        </ul>
+      </section>
+
+    </main>
+  </div>
 
   <!-- ============ JavaScript: what the page DOES ============ -->
-  <script>
-    // The name of the "drawer" in the browser's storage where we keep everything.
-    const STORAGE_KEY = "myTodoApp";
-
-    // ---------- Small helper functions ----------
-
-    // Today's date as text, like "2026-12-03".
-    // We use text because it is easy to save and easy to compare.
-    function todayString() {
-      const d = new Date();
-      const year = d.getFullYear();
-      const month = String(d.getMonth() + 1).padStart(2, "0"); // months start at 0 in JS, so +1
-      const day = String(d.getDate()).padStart(2, "0");
-      return `${year}-${month}-${day}`;
-    }
-
-    // How many days from date A to date B (both "YYYY-MM-DD").
-    function daysBetween(a, b) {
-      const [y1, m1, d1] = a.split("-").map(Number);
-      const [y2, m2, d2] = b.split("-").map(Number);
-      const msPerDay = 24 * 60 * 60 * 1000;
-      return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / msPerDay);
-    }
-
-    // A unique id for each task, so we can tell tasks with the same name apart.
-    function makeId() {
-      return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-    }
-
-    // ---------- Saving and loading ----------
-
-    // Load our data from the browser's storage.
-    // The first time ever, there's nothing saved, so we start with your two pool tasks.
-    function loadData() {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        try {
-          return JSON.parse(saved); // turn saved text back into a JavaScript object
-        } catch (e) {
-          // The saved text is damaged. Keep a copy of it under another name
-          // (so nothing is truly lost) and start fresh instead of showing a blank page.
-          localStorage.setItem(STORAGE_KEY + "-damaged", saved);
-        }
-      }
-      return {
-        pool: [], // empty: add your recurring tasks in the app itself
-        tasks: [] // one-off to-dos you type in the text bar
-      };
-    }
-
-    // Save everything. Storage can only hold text, so we turn the object into JSON text first.
-    function saveData() {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-    }
-
-    // All the app's data lives in this one variable while the page is open.
-    let data = loadData();
-
-    // Clean up: drop one-off tasks that were finished on an earlier day.
-    // They are never shown again, so there is no reason to keep storing them.
-    data.tasks = data.tasks.filter(t => !t.done || t.doneDate === todayString());
-    saveData();
-
-    // ---------- The rules ----------
-
-    // A recurring task is "due" if it was never done,
-    // or if at least `everyDays` days have passed since it was last done.
-    // If you skip it, it stays on the list until you do it.
-    function isDue(poolItem, today) {
-      if (poolItem.lastDone === null) return true;
-      return daysBetween(poolItem.lastDone, today) >= poolItem.everyDays;
-    }
-
-    // The age box colors: day 0 green, day 1 red, then 3 more days of darker red.
-    // From day 4 on it stays at the darkest red.
-    const AGE_COLORS = ["#3cb043", "#e53935", "#c62828", "#a31515", "#7f0000"];
-
-    function ageColor(days) {
-      const i = Math.min(Math.max(days, 0), AGE_COLORS.length - 1);
-      return AGE_COLORS[i];
-    }
-
-    // How many days a recurring task has been waiting since it became due.
-    function recurringAge(p, today) {
-      if (p.lastDone) return daysBetween(p.lastDone, today) - p.everyDays;
-      if (p.added) return daysBetween(p.added, today); // never done: count from when it was added
-      return 0; // older pool tasks don't know when they were added: stay green
-    }
-
-    // ---------- Swipe left to reveal "Delete" ----------
-
-    const SWIPE_WIDTH = 80; // how far the row slides (same as the Delete button's width)
-    let openRow = null;     // the row that is currently slid open (only one at a time)
-
-    function closeOpenRow() {
-      if (openRow) openRow.style.transform = "";
-      openRow = null;
-    }
-
-    // Touching anywhere outside the open task slides it back closed.
-    document.addEventListener("pointerdown", (e) => {
-      if (openRow && !openRow.parentElement.contains(e.target)) closeOpenRow();
-    });
-
-    // Put a red Delete button behind `row` and let the row be dragged left to show it.
-    // Step 1: slide the task left. Step 2: tap Delete. No pop-up needed.
-    function makeSwipeable(li, row, onDelete) {
-      const del = document.createElement("button");
-      del.className = "swipe-delete";
-      del.textContent = "Delete";
-      del.addEventListener("click", onDelete);
-      li.append(del, row); // the row comes second, so it is drawn on top of the button
-
-      let startX, startY, startOffset, offset = 0;
-      let tracking = false; // finger is down on this row
-      let dragging = false; // finger is moving sideways
-      let moved = false;    // a drag happened, so the click that follows should be ignored
-
-      row.addEventListener("pointerdown", (e) => {
-        tracking = true;
-        dragging = false;
-        moved = false;
-        startX = e.clientX;
-        startY = e.clientY;
-        startOffset = openRow === row ? -SWIPE_WIDTH : 0;
-      });
-
-      row.addEventListener("pointermove", (e) => {
-        if (!tracking) return;
-        const dx = e.clientX - startX;
-        const dy = e.clientY - startY;
-        if (!dragging) {
-          if (Math.abs(dx) < 8) return;                                  // too small to tell yet
-          if (Math.abs(dy) > Math.abs(dx)) { tracking = false; return; } // it's a scroll, not a swipe
-          dragging = true;
-          moved = true;
-          row.classList.add("dragging");
-          row.setPointerCapture(e.pointerId); // keep getting moves even if the finger leaves the row
-          if (openRow && openRow !== row) closeOpenRow();
-        }
-        offset = Math.min(0, Math.max(-SWIPE_WIDTH, startOffset + dx));
-        row.style.transform = `translateX(${offset}px)`;
-      });
-
-      function endDrag() {
-        if (!tracking) return;
-        tracking = false;
-        if (!dragging) return;
-        dragging = false;
-        row.classList.remove("dragging");
-        // Let go past halfway: snap open. Otherwise: snap closed.
-        if (offset < -SWIPE_WIDTH / 2) {
-          row.style.transform = `translateX(${-SWIPE_WIDTH}px)`;
-          openRow = row;
-        } else {
-          row.style.transform = "";
-          if (openRow === row) openRow = null;
-        }
-      }
-      row.addEventListener("pointerup", endDrag);
-      row.addEventListener("pointercancel", endDrag);
-
-      // A swipe must not also tick the checkbox. And tapping an open row just closes it.
-      row.addEventListener("click", (e) => {
-        if (moved || openRow === row) {
-          e.preventDefault();
-          e.stopPropagation();
-          if (!moved) closeOpenRow();
-          moved = false;
-        }
-      }, true); // "true" = catch the click before the checkbox gets it
-    }
-
-    // ---------- Drawing the page ----------
-
-    function render() {
-      const today = todayString();
-      document.getElementById("today-date").textContent = today;
-      openRow = null; // the lists are rebuilt below, so nothing is slid open anymore
-
-      // 1. Collect everything that belongs on today's list into one array.
-      const items = [];
-
-      for (const p of data.pool) {
-        const doneToday = p.lastDone === today;
-        if (doneToday || isDue(p, today)) {
-          items.push({
-            title: p.title,
-            done: doneToday,
-            doneAt: p.doneAt,
-            tag: `every ${p.everyDays} day${p.everyDays === 1 ? "" : "s"}`,
-            age: doneToday ? 0 : recurringAge(p, today),
-            onToggle: () => toggleRecurring(p, today),
-            onDelete: null // recurring tasks are removed from the pool section instead
-          });
-        }
-      }
-
-      for (const t of data.tasks) {
-        // Show: tasks added today, unfinished tasks from earlier days (carried over),
-        // and tasks finished today. Tasks finished on earlier days disappear.
-        if (t.date === today || !t.done || t.doneDate === today) {
-          items.push({
-            title: t.title,
-            done: t.done,
-            doneAt: t.doneAt,
-            tag: "",
-            age: daysBetween(t.date, today), // days since the task was added
-            onToggle: () => toggleTask(t, today),
-            onDelete: () => deleteTask(t)
-          });
-        }
-      }
-
-      // 2. Sort: unfinished first, finished at the bottom
-      //    (the most recently finished one goes to the very bottom).
-      items.sort((a, b) => {
-        if (a.done !== b.done) return a.done ? 1 : -1;
-        if (a.done) return a.doneAt - b.doneAt;
-        return 0; // keep unfinished ones in their original order
-      });
-
-      // 3. Turn each item into a line on the page.
-      const list = document.getElementById("todo-list");
-      list.innerHTML = ""; // clear the old list first
-      if (items.length === 0) {
-        list.innerHTML = '<li class="empty">Nothing to do today 🎉</li>';
-      }
-      for (const item of items) {
-        const li = document.createElement("li");
-        if (item.done) li.classList.add("done"); // the CSS rule "li.done" adds the strikethrough
-
-        const row = document.createElement("div");
-        row.className = "row";
-
-        const box = document.createElement("input");
-        box.type = "checkbox";
-        box.checked = item.done;
-        box.addEventListener("change", item.onToggle);
-
-        const title = document.createElement("span");
-        title.className = "title";
-        title.textContent = item.title;
-
-        row.append(box, title);
-
-        if (item.tag) {
-          const tag = document.createElement("span");
-          tag.className = "tag";
-          tag.textContent = item.tag;
-          row.append(tag);
-        }
-
-        // The age box: green when new, turning darker red each day it waits.
-        const age = document.createElement("span");
-        age.className = "age";
-        age.style.background = ageColor(item.age);
-        age.title = item.age <= 0 ? "New today" : `Waiting ${item.age} day${item.age === 1 ? "" : "s"}`;
-        row.append(age);
-
-        if (item.onDelete) {
-          makeSwipeable(li, row, item.onDelete); // one-off tasks: swipe left to delete
-        } else {
-          li.append(row); // recurring tasks: removed from the pool section instead
-        }
-        list.append(li);
-      }
-
-      renderPool();
-    }
-
-    function renderPool() {
-      const list = document.getElementById("pool-list");
-      list.innerHTML = "";
-      for (const p of data.pool) {
-        const li = document.createElement("li");
-        const row = document.createElement("div");
-        row.className = "row";
-
-        const title = document.createElement("span");
-        title.className = "title";
-        title.textContent = p.title;
-
-        const tag = document.createElement("span");
-        tag.className = "tag";
-        tag.textContent = `every ${p.everyDays} day${p.everyDays === 1 ? "" : "s"}` +
-                          (p.lastDone ? ` · last done ${p.lastDone}` : " · never done");
-
-        row.append(title, tag);
-
-        // Swipe left, then tap Delete, to remove it from the pool.
-        makeSwipeable(li, row, () => {
-          data.pool = data.pool.filter(x => x.id !== p.id);
-          saveData();
-          render();
-        });
-        list.append(li);
-      }
-    }
-
-    // ---------- What happens when you click things ----------
-
-    function toggleRecurring(p, today) {
-      if (p.lastDone === today) {
-        // Un-ticking: go back to the date it was done before today.
-        p.lastDone = p.previousLastDone;
-      } else {
-        // Ticking: remember the old date (in case you un-tick), then mark done today.
-        p.previousLastDone = p.lastDone;
-        p.lastDone = today;
-        p.doneAt = Date.now();
-      }
-      saveData();
-      render();
-    }
-
-    function toggleTask(t, today) {
-      t.done = !t.done;
-      t.doneDate = t.done ? today : null;
-      t.doneAt = t.done ? Date.now() : 0;
-      saveData();
-      render();
-    }
-
-    function deleteTask(t) {
-      data.tasks = data.tasks.filter(x => x.id !== t.id);
-      saveData();
-      render();
-    }
-
-    // The text bar: pressing Enter or clicking "Add" submits the form.
-    document.getElementById("add-form").addEventListener("submit", (event) => {
-      event.preventDefault(); // stop the browser from reloading the page (its default for forms)
-      const input = document.getElementById("new-task");
-      const text = input.value.trim();
-      if (text === "") return; // ignore empty input
-      data.tasks.push({ id: makeId(), title: text, date: todayString(), done: false, doneDate: null, doneAt: 0 });
-      input.value = "";
-      saveData();
-      render();
-    });
-
-    // Adding a new recurring task to the pool.
-    document.getElementById("pool-form").addEventListener("submit", (event) => {
-      event.preventDefault();
-      const titleInput = document.getElementById("pool-title");
-      const daysInput = document.getElementById("pool-days");
-      const title = titleInput.value.trim();
-      const everyDays = parseInt(daysInput.value, 10);
-      if (title === "" || !(everyDays >= 1)) return;
-      data.pool.push({ id: makeId(), title, everyDays, lastDone: null, previousLastDone: null, doneAt: 0, added: todayString() });
-      titleInput.value = "";
-      saveData();
-      render();
-    });
-
-    // ---------- Backup: export and import ----------
-
-    // Export: put all the data into a .json file.
-    // iPhone: opens the Share menu (choose "Save to Files").
-    // Android / PC: downloads the file.
-    document.getElementById("export-btn").addEventListener("click", () => {
-      const name = `todo-backup-${todayString()}.json`;
-      const file = new File([JSON.stringify(data, null, 2)], name, { type: "application/json" });
-
-      const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
-                    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1); // iPad
-      if (isIOS && navigator.canShare && navigator.canShare({ files: [file] })) {
-        navigator.share({ files: [file] }).catch(() => {}); // ignore "Cancel"
-        return;
-      }
-
-      const link = document.createElement("a");
-      link.href = URL.createObjectURL(file);
-      link.download = name;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(link.href), 1000); // free the memory afterwards
-    });
-
-    // Import: the button opens the hidden file picker.
-    const importFile = document.getElementById("import-file");
-    document.getElementById("import-btn").addEventListener("click", () => importFile.click());
-
-    importFile.addEventListener("change", async () => {
-      const file = importFile.files[0];
-      importFile.value = ""; // reset, so picking the same file again still works
-      if (!file) return;
-
-      let imported;
-      try {
-        imported = JSON.parse(await file.text());
-      } catch (e) {
-        alert("This file can't be read. Is it a backup from this app?");
-        return;
-      }
-      // Check it really is a backup from this app.
-      if (!imported || !Array.isArray(imported.pool) || !Array.isArray(imported.tasks)) {
-        alert("This file isn't a backup from this app.");
-        return;
-      }
-      if (!confirm("Replace all current tasks with this backup?")) return;
-
-      data = imported;
-      saveData();
-      render();
-    });
-
-    // Draw the page for the first time.
-    render();
-
-    // If the date changes while the app stays open (e.g. after midnight),
-    // redraw when you come back to it, so the right tasks appear.
-    document.addEventListener("visibilitychange", () => {
-      if (!document.hidden) render();
-    });
-
-    // ---------- PWA: start the service worker ----------
-    // Service workers only work on https:// (or localhost), not on file:///.
-    // So when you double-click the file on your PC, this part simply does nothing.
-    if ("serviceWorker" in navigator && location.protocol !== "file:") {
-      navigator.serviceWorker.register("sw.js");
-    }
-  </script>
+  <!-- Order matters: later files use things defined in earlier ones -->
+  <script src="common.js"></script>
+  <script src="db.js"></script>
+  <script src="tasks.js"></script>
+  <script src="app.js"></script>
 </body>
 </html>

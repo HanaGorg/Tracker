@@ -4,12 +4,17 @@
 // so the app still opens when there's no internet.
 
 // Change this name (v1 -> v2 ...) whenever you want to force a fresh copy.
-const CACHE_NAME = "todo-cache-v2";
+const CACHE_NAME = "todo-cache-v3";
 
 // The files that make up the app.
 const FILES = [
   "./",
   "./index.html",
+  "./style.css",
+  "./common.js",
+  "./db.js",
+  "./tasks.js",
+  "./app.js",
   "./manifest.json",
   "./icon-192.png",
   "./icon-512.png",
@@ -40,6 +45,9 @@ self.addEventListener("activate", (event) => {
 //  So after you publish an edit, it shows up on the second launch, not the first.
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
+  // Only the app's own files. Requests to other sites (TMDB, AniList, posters…)
+  // go straight to the internet, so their data is never served stale from here.
+  if (new URL(event.request.url).origin !== self.location.origin) return;
 
   const fresh = caches.open(CACHE_NAME).then((cache) =>
     fetch(event.request)

@@ -1,0 +1,201 @@
+/* ============ style.css: how everything LOOKS ============ */
+
+body {
+  font-family: "Segoe UI", system-ui, sans-serif;
+  background: #f4f4f6;
+  color: #222;
+  margin: 0;
+}
+
+/* ---------- Top bar with the ☰ button ---------- */
+.topbar {
+  position: sticky;   /* stays at the top while you scroll */
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: white;
+  border-bottom: 1px solid #e4e4e8;
+  padding: 4px 8px;
+  /* Keep clear of the iPhone notch/status bar when installed */
+  padding-top: max(4px, env(safe-area-inset-top));
+}
+#menu-btn {
+  background: none;
+  color: #222;
+  font-size: 24px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+}
+#topbar-title { font-weight: 600; font-size: 18px; }
+
+/* ---------- Side menu (slides in from the left) ---------- */
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.3);
+  z-index: 20;
+}
+.drawer {
+  position: fixed;
+  top: 0; bottom: 0; left: 0;
+  width: 260px;
+  max-width: 80%;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  background: white;
+  box-shadow: 2px 0 12px rgba(0, 0, 0, 0.15);
+  padding-top: env(safe-area-inset-top);
+  overflow-y: auto;
+  transform: translateX(-100%); /* hidden off the left edge */
+  transition: transform 0.2s;
+}
+.drawer.open { transform: none; }
+
+.nav-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 20px;
+  border-radius: 0;
+  background: none;
+  color: #222;
+  text-align: left;
+}
+.nav-item.active { background: #eef2fe; color: #3b6ef5; font-weight: 600; }
+.nav-sub .nav-item { padding-left: 40px; }
+.nav-icon { font-size: 22px; width: 24px; text-align: center; }
+.nav-bottom {
+  margin-top: auto; /* pushes Settings to the bottom of the menu */
+  border-top: 1px solid #eee;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* ---------- The white card in the middle ---------- */
+.page { padding: 16px 12px 24px; }
+main {
+  max-width: 520px;
+  margin: 0 auto;
+  background: white;
+  border-radius: 12px;
+  padding: 20px 24px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+h1 { margin: 0; }
+h2 { font-size: 18px; margin: 28px 0 8px; }
+h2:first-child { margin-top: 0; }
+.hint { color: #777; font-size: 14px; margin: 4px 0 8px; }
+#today-date { color: #777; margin: 4px 0 16px; }
+
+/* ---------- Forms and buttons ---------- */
+form { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+input[type="text"] {
+  flex: 1;
+  padding: 8px 10px;
+  font-size: 16px; /* 16px stops iPhone from zooming in when you tap the field */
+  border: 1px solid #ccc;
+  border-radius: 6px;
+}
+input[type="number"] { width: 60px; padding: 6px; font-size: 16px; }
+button {
+  padding: 8px 14px;
+  font-size: 16px;
+  border: none;
+  border-radius: 6px;
+  background: #3b6ef5;
+  color: white;
+  cursor: pointer;
+}
+
+/* ---------- Lists of rows (tasks now, films etc. later) ---------- */
+ul { list-style: none; padding: 0; margin: 16px 0; }
+li {
+  position: relative;   /* so the swipe buttons can sit behind the row */
+  overflow: hidden;     /* hide the swipe buttons until the row slides */
+  border-bottom: 1px solid #eee;
+}
+/* The visible line. It slides left to uncover the buttons behind it. */
+.row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 4px;
+  background: white;          /* covers the buttons behind it */
+  transition: transform 0.2s; /* smooth slide when you let go */
+  touch-action: pan-y;        /* up/down still scrolls the page; left/right is ours */
+}
+.row.dragging { transition: none; } /* follow the finger exactly while dragging */
+
+/* Big enough to tap with a finger (phones need ~44px) */
+.row input[type="checkbox"] { width: 26px; height: 26px; margin: 9px; flex-shrink: 0; cursor: pointer; }
+.row .title { flex: 1; }
+
+/* The strikethrough effect for finished tasks */
+li.done .title { text-decoration: line-through; color: #aaa; }
+
+/* Small grey label like "every 2 days" */
+.tag { font-size: 12px; color: #888; background: #f0f0f0; padding: 2px 6px; border-radius: 4px; }
+
+/* The age box: green when new, then darker and darker red (color set in JavaScript) */
+.age { width: 14px; height: 14px; border-radius: 3px; flex-shrink: 0; margin-right: 6px; }
+li.done .age { opacity: 0.3; }
+
+/* The buttons hidden behind each row (80px each) */
+.swipe-actions {
+  position: absolute; top: 0; right: 0; bottom: 0;
+  display: flex;
+}
+.swipe-actions button { width: 80px; border-radius: 0; color: white; }
+.swipe-edit { background: #2e7d32; }   /* green */
+.swipe-delete { background: #d33; }    /* red */
+
+/* While editing a task: the row becomes a small form */
+.row.editing { touch-action: auto; }
+.edit-form { flex: 1; padding: 4px 0; }
+
+details { margin-top: 24px; }
+summary { cursor: pointer; font-weight: 600; }
+.empty { color: #999; font-style: italic; padding: 12px 4px; }
+
+/* ---------- Tab row on the list page: Anime | Films | Series | Games ---------- */
+.list-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 16px;
+  background: #f0f0f3;
+  border-radius: 8px;
+}
+.list-tab {
+  flex: 1;
+  min-height: 40px;
+  padding: 0;
+  background: none;
+  color: #555;
+  font-size: 15px;
+}
+.list-tab.active {
+  background: white;
+  color: #3b6ef5;
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+/* ---------- Settings ---------- */
+.field { display: block; margin: 12px 0; font-size: 14px; color: #555; }
+.field input { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; }
+.field a { font-size: 13px; }
+.status { font-size: 14px; color: #555; white-space: pre-line; }
+
+/* Quieter grey buttons (backup, secondary actions) */
+.buttons { display: flex; gap: 8px; }
+.buttons button, button.secondary { background: #eee; color: #444; min-height: 44px; flex: 1; }
+
+.credits li { overflow: visible; border: none; padding: 6px 0; font-size: 14px; color: #555; }
