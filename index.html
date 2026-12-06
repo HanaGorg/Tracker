@@ -61,14 +61,27 @@
 
     ul { list-style: none; padding: 0; margin: 16px 0; }
     li {
+      position: relative;   /* so the Delete button can sit behind the row */
+      overflow: hidden;     /* hide the Delete button until the row slides */
+      border-bottom: 1px solid #eee;
+    }
+    /* The visible line of a task. It slides left to uncover the Delete button. */
+    .row {
+      position: relative;
       display: flex;
       align-items: center;
       gap: 10px;
-      padding: 8px 4px;
-      border-bottom: 1px solid #eee;
+      min-height: 44px;
+      padding: 4px;
+      background: white;          /* covers the Delete button behind it */
+      transition: transform 0.2s; /* smooth slide when you let go */
+      touch-action: pan-y;        /* up/down still scrolls the page; left/right is ours */
     }
-    li input[type="checkbox"] { width: 20px; height: 20px; cursor: pointer; }
-    li .title { flex: 1; }
+    .row.dragging { transition: none; } /* follow the finger exactly while dragging */
+
+    /* Big enough to tap with a finger (phones need ~44px) */
+    .row input[type="checkbox"] { width: 26px; height: 26px; margin: 9px; flex-shrink: 0; cursor: pointer; }
+    .row .title { flex: 1; }
 
     /* The strikethrough effect for finished tasks */
     li.done .title { text-decoration: line-through; color: #aaa; }
@@ -76,12 +89,25 @@
     /* Small grey label like "every 2 days" */
     .tag { font-size: 12px; color: #888; background: #f0f0f0; padding: 2px 6px; border-radius: 4px; }
 
-    /* Small delete button */
-    .delete { background: none; color: #c44; padding: 0 6px; font-size: 18px; }
+    /* The age box: green when new, then darker and darker red (color set in JavaScript) */
+    .age { width: 14px; height: 14px; border-radius: 3px; flex-shrink: 0; margin-right: 6px; }
+    li.done .age { opacity: 0.3; }
+
+    /* The red Delete button hidden behind each row */
+    .swipe-delete {
+      position: absolute; top: 0; right: 0; bottom: 0;
+      width: 80px;
+      border-radius: 0;
+      background: #d33;
+    }
 
     details { margin-top: 24px; }
     summary { cursor: pointer; font-weight: 600; }
-    .empty { color: #999; font-style: italic; }
+    .empty { color: #999; font-style: italic; padding: 12px 4px; }
+
+    /* Backup buttons: quieter than the main blue buttons */
+    .backup { display: flex; gap: 8px; margin-top: 24px; }
+    .backup button { background: #eee; color: #444; min-height: 44px; flex: 1; }
   </style>
 </head>
 <body>
@@ -110,6 +136,14 @@
         <button type="submit">Add to pool</button>
       </form>
     </details>
+
+    <!-- Backup: save everything to a file, or load it back from one -->
+    <div class="backup">
+      <button type="button" id="export-btn">Export backup</button>
+      <button type="button" id="import-btn">Import backup</button>
+      <!-- Hidden file picker; the Import button opens it -->
+      <input type="file" id="import-file" hidden>
+    </div>
   </main>
 
   <!-- ============ JavaScript: what the page DOES ============ -->
@@ -149,7 +183,13 @@
     function loadData() {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
-        return JSON.parse(saved); // turn saved text back into a JavaScript object
+        try {
+          return JSON.parse(saved); // turn saved text back into a JavaScript object
+        } catch (e) {
+          // The saved text is damaged. Keep a copy of it under another name
+          // (so nothing is truly lost) and start fresh instead of showing a blank page.
+          localStorage.setItem(STORAGE_KEY + "-damaged", saved);
+        }
       }
       return {
         pool: [], // empty: add your recurring tasks in the app itself
@@ -165,6 +205,11 @@
     // All the app's data lives in this one variable while the page is open.
     let data = loadData();
 
+    // Clean up: drop one-off tasks that were finished on an earlier day.
+    // They are never shown again, so there is no reason to keep storing them.
+    data.tasks = data.tasks.filter(t => !t.done || t.doneDate === todayString());
+    saveData();
+
     // ---------- The rules ----------
 
     // A recurring task is "due" if it was never done,
@@ -175,11 +220,112 @@
       return daysBetween(poolItem.lastDone, today) >= poolItem.everyDays;
     }
 
+    // The age box colors: day 0 green, day 1 red, then 3 more days of darker red.
+    // From day 4 on it stays at the darkest red.
+    const AGE_COLORS = ["#3cb043", "#e53935", "#c62828", "#a31515", "#7f0000"];
+
+    function ageColor(days) {
+      const i = Math.min(Math.max(days, 0), AGE_COLORS.length - 1);
+      return AGE_COLORS[i];
+    }
+
+    // How many days a recurring task has been waiting since it became due.
+    function recurringAge(p, today) {
+      if (p.lastDone) return daysBetween(p.lastDone, today) - p.everyDays;
+      if (p.added) return daysBetween(p.added, today); // never done: count from when it was added
+      return 0; // older pool tasks don't know when they were added: stay green
+    }
+
+    // ---------- Swipe left to reveal "Delete" ----------
+
+    const SWIPE_WIDTH = 80; // how far the row slides (same as the Delete button's width)
+    let openRow = null;     // the row that is currently slid open (only one at a time)
+
+    function closeOpenRow() {
+      if (openRow) openRow.style.transform = "";
+      openRow = null;
+    }
+
+    // Touching anywhere outside the open task slides it back closed.
+    document.addEventListener("pointerdown", (e) => {
+      if (openRow && !openRow.parentElement.contains(e.target)) closeOpenRow();
+    });
+
+    // Put a red Delete button behind `row` and let the row be dragged left to show it.
+    // Step 1: slide the task left. Step 2: tap Delete. No pop-up needed.
+    function makeSwipeable(li, row, onDelete) {
+      const del = document.createElement("button");
+      del.className = "swipe-delete";
+      del.textContent = "Delete";
+      del.addEventListener("click", onDelete);
+      li.append(del, row); // the row comes second, so it is drawn on top of the button
+
+      let startX, startY, startOffset, offset = 0;
+      let tracking = false; // finger is down on this row
+      let dragging = false; // finger is moving sideways
+      let moved = false;    // a drag happened, so the click that follows should be ignored
+
+      row.addEventListener("pointerdown", (e) => {
+        tracking = true;
+        dragging = false;
+        moved = false;
+        startX = e.clientX;
+        startY = e.clientY;
+        startOffset = openRow === row ? -SWIPE_WIDTH : 0;
+      });
+
+      row.addEventListener("pointermove", (e) => {
+        if (!tracking) return;
+        const dx = e.clientX - startX;
+        const dy = e.clientY - startY;
+        if (!dragging) {
+          if (Math.abs(dx) < 8) return;                                  // too small to tell yet
+          if (Math.abs(dy) > Math.abs(dx)) { tracking = false; return; } // it's a scroll, not a swipe
+          dragging = true;
+          moved = true;
+          row.classList.add("dragging");
+          row.setPointerCapture(e.pointerId); // keep getting moves even if the finger leaves the row
+          if (openRow && openRow !== row) closeOpenRow();
+        }
+        offset = Math.min(0, Math.max(-SWIPE_WIDTH, startOffset + dx));
+        row.style.transform = `translateX(${offset}px)`;
+      });
+
+      function endDrag() {
+        if (!tracking) return;
+        tracking = false;
+        if (!dragging) return;
+        dragging = false;
+        row.classList.remove("dragging");
+        // Let go past halfway: snap open. Otherwise: snap closed.
+        if (offset < -SWIPE_WIDTH / 2) {
+          row.style.transform = `translateX(${-SWIPE_WIDTH}px)`;
+          openRow = row;
+        } else {
+          row.style.transform = "";
+          if (openRow === row) openRow = null;
+        }
+      }
+      row.addEventListener("pointerup", endDrag);
+      row.addEventListener("pointercancel", endDrag);
+
+      // A swipe must not also tick the checkbox. And tapping an open row just closes it.
+      row.addEventListener("click", (e) => {
+        if (moved || openRow === row) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!moved) closeOpenRow();
+          moved = false;
+        }
+      }, true); // "true" = catch the click before the checkbox gets it
+    }
+
     // ---------- Drawing the page ----------
 
     function render() {
       const today = todayString();
       document.getElementById("today-date").textContent = today;
+      openRow = null; // the lists are rebuilt below, so nothing is slid open anymore
 
       // 1. Collect everything that belongs on today's list into one array.
       const items = [];
@@ -192,6 +338,7 @@
             done: doneToday,
             doneAt: p.doneAt,
             tag: `every ${p.everyDays} day${p.everyDays === 1 ? "" : "s"}`,
+            age: doneToday ? 0 : recurringAge(p, today),
             onToggle: () => toggleRecurring(p, today),
             onDelete: null // recurring tasks are removed from the pool section instead
           });
@@ -206,7 +353,8 @@
             title: t.title,
             done: t.done,
             doneAt: t.doneAt,
-            tag: t.date !== today ? `from ${t.date}` : "",
+            tag: "",
+            age: daysBetween(t.date, today), // days since the task was added
             onToggle: () => toggleTask(t, today),
             onDelete: () => deleteTask(t)
           });
@@ -231,6 +379,9 @@
         const li = document.createElement("li");
         if (item.done) li.classList.add("done"); // the CSS rule "li.done" adds the strikethrough
 
+        const row = document.createElement("div");
+        row.className = "row";
+
         const box = document.createElement("input");
         box.type = "checkbox";
         box.checked = item.done;
@@ -240,21 +391,26 @@
         title.className = "title";
         title.textContent = item.title;
 
-        li.append(box, title);
+        row.append(box, title);
 
         if (item.tag) {
           const tag = document.createElement("span");
           tag.className = "tag";
           tag.textContent = item.tag;
-          li.append(tag);
+          row.append(tag);
         }
+
+        // The age box: green when new, turning darker red each day it waits.
+        const age = document.createElement("span");
+        age.className = "age";
+        age.style.background = ageColor(item.age);
+        age.title = item.age <= 0 ? "New today" : `Waiting ${item.age} day${item.age === 1 ? "" : "s"}`;
+        row.append(age);
+
         if (item.onDelete) {
-          const del = document.createElement("button");
-          del.className = "delete";
-          del.textContent = "×";
-          del.title = "Delete";
-          del.addEventListener("click", item.onDelete);
-          li.append(del);
+          makeSwipeable(li, row, item.onDelete); // one-off tasks: swipe left to delete
+        } else {
+          li.append(row); // recurring tasks: removed from the pool section instead
         }
         list.append(li);
       }
@@ -267,6 +423,9 @@
       list.innerHTML = "";
       for (const p of data.pool) {
         const li = document.createElement("li");
+        const row = document.createElement("div");
+        row.className = "row";
+
         const title = document.createElement("span");
         title.className = "title";
         title.textContent = p.title;
@@ -276,17 +435,14 @@
         tag.textContent = `every ${p.everyDays} day${p.everyDays === 1 ? "" : "s"}` +
                           (p.lastDone ? ` · last done ${p.lastDone}` : " · never done");
 
-        const del = document.createElement("button");
-        del.className = "delete";
-        del.textContent = "×";
-        del.title = "Remove from pool";
-        del.addEventListener("click", () => {
+        row.append(title, tag);
+
+        // Swipe left, then tap Delete, to remove it from the pool.
+        makeSwipeable(li, row, () => {
           data.pool = data.pool.filter(x => x.id !== p.id);
           saveData();
           render();
         });
-
-        li.append(title, tag, del);
         list.append(li);
       }
     }
@@ -341,8 +497,59 @@
       const title = titleInput.value.trim();
       const everyDays = parseInt(daysInput.value, 10);
       if (title === "" || !(everyDays >= 1)) return;
-      data.pool.push({ id: makeId(), title, everyDays, lastDone: null, previousLastDone: null, doneAt: 0 });
+      data.pool.push({ id: makeId(), title, everyDays, lastDone: null, previousLastDone: null, doneAt: 0, added: todayString() });
       titleInput.value = "";
+      saveData();
+      render();
+    });
+
+    // ---------- Backup: export and import ----------
+
+    // Export: put all the data into a .json file.
+    // iPhone: opens the Share menu (choose "Save to Files").
+    // Android / PC: downloads the file.
+    document.getElementById("export-btn").addEventListener("click", () => {
+      const name = `todo-backup-${todayString()}.json`;
+      const file = new File([JSON.stringify(data, null, 2)], name, { type: "application/json" });
+
+      const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+                    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1); // iPad
+      if (isIOS && navigator.canShare && navigator.canShare({ files: [file] })) {
+        navigator.share({ files: [file] }).catch(() => {}); // ignore "Cancel"
+        return;
+      }
+
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(file);
+      link.download = name;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000); // free the memory afterwards
+    });
+
+    // Import: the button opens the hidden file picker.
+    const importFile = document.getElementById("import-file");
+    document.getElementById("import-btn").addEventListener("click", () => importFile.click());
+
+    importFile.addEventListener("change", async () => {
+      const file = importFile.files[0];
+      importFile.value = ""; // reset, so picking the same file again still works
+      if (!file) return;
+
+      let imported;
+      try {
+        imported = JSON.parse(await file.text());
+      } catch (e) {
+        alert("This file can't be read. Is it a backup from this app?");
+        return;
+      }
+      // Check it really is a backup from this app.
+      if (!imported || !Array.isArray(imported.pool) || !Array.isArray(imported.tasks)) {
+        alert("This file isn't a backup from this app.");
+        return;
+      }
+      if (!confirm("Replace all current tasks with this backup?")) return;
+
+      data = imported;
       saveData();
       render();
     });

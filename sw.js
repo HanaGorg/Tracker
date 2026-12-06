@@ -4,7 +4,7 @@
 // so the app still opens when there's no internet.
 
 // Change this name (v1 -> v2 ...) whenever you want to force a fresh copy.
-const CACHE_NAME = "todo-cache-v1";
+const CACHE_NAME = "todo-cache-v2";
 
 // The files that make up the app.
 const FILES = [
@@ -34,18 +34,29 @@ self.addEventListener("activate", (event) => {
 });
 
 // "fetch" happens every time the app asks for a file.
-// Strategy "network first": try the internet first (so you always get your latest edits),
-// and if that fails (offline), use the saved copy.
+// Strategy "saved copy first, refresh quietly":
+//  - If we have a saved copy, show it instantly (fast even on bad mobile signal).
+//  - At the same time, download a fresh copy and save it for NEXT time.
+//  So after you publish an edit, it shows up on the second launch, not the first.
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
-  event.respondWith(
+
+  const fresh = caches.open(CACHE_NAME).then((cache) =>
     fetch(event.request)
       .then((response) => {
-        // Got a fresh file: also update the saved copy for next time.
-        const copy = response.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+        // Only save good responses, never error pages like "404 Not Found".
+        if (response.ok) cache.put(event.request, response.clone());
         return response;
       })
-      .catch(() => caches.match(event.request)) // offline: use the saved copy
+  );
+
+  // Keep the worker alive until the quiet refresh finishes.
+  event.waitUntil(fresh.catch(() => {}));
+
+  event.respondWith(
+    caches.match(event.request).then((cached) =>
+      // Saved copy if we have one; otherwise wait for the internet.
+      cached || fresh.catch(() => Response.error())
+    )
   );
 });
