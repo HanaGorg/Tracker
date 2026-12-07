@@ -326,6 +326,18 @@ textarea { width: 100%; box-sizing: border-box; resize: vertical; }
 .filter-section h3 { font-size: 15px; margin: 14px 0 8px; }
 .min-row { display: flex; align-items: center; gap: 6px; }
 
+/* ---------- Red error bar (only appears if something in the code fails) ---------- */
+#error-bar {
+  position: fixed;
+  left: 0; right: 0; bottom: 0;
+  z-index: 100;
+  padding: 12px 16px;
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+  background: #c62828;
+  color: white;
+  font-size: 14px;
+}
+
 /* ---------- Settings ---------- */
 .field { display: block; margin: 12px 0; font-size: 14px; color: #555; }
 .field input { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; }

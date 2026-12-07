@@ -1,5 +1,27 @@
 // common.js: small helpers used by several parts of the app.
 
+// ---------- Error bar ----------
+// Phones have no developer tools, so if something in the code fails,
+// show what failed in a red bar at the bottom (tap it to close).
+// This file loads first, so it also catches problems in the files after it.
+function showErrorBar(text) {
+  let bar = document.getElementById("error-bar");
+  if (!bar) {
+    bar = document.createElement("div");
+    bar.id = "error-bar";
+    bar.addEventListener("click", () => bar.remove());
+    document.body.append(bar);
+  }
+  bar.textContent = `Something went wrong: ${text} (tap to close)`;
+}
+window.addEventListener("error", (e) => {
+  const file = (e.filename || "").split("/").pop();
+  showErrorBar(`${e.message}${file ? ` [${file}:${e.lineno}]` : ""}`);
+});
+window.addEventListener("unhandledrejection", (e) => {
+  showErrorBar(String((e.reason && e.reason.message) || e.reason));
+});
+
 // ---------- Dates and ids ----------
 
 // Today's date as text, like "2026-12-03".
