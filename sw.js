@@ -4,7 +4,7 @@
 // so the app still opens when there's no internet.
 
 // Change this name (v1 -> v2 ...) whenever you want to force a fresh copy.
-const CACHE_NAME = "todo-cache-v3";
+const CACHE_NAME = "todo-cache-v5";
 
 // The files that make up the app.
 const FILES = [
@@ -14,8 +14,11 @@ const FILES = [
   "./common.js",
   "./db.js",
   "./tasks.js",
+  "./lists.js",
+  "./films.js",
   "./app.js",
   "./manifest.json",
+  "./tmdb-logo.svg",
   "./icon-192.png",
   "./icon-512.png",
   "./apple-touch-icon.png"

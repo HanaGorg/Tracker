@@ -1,5 +1,8 @@
 /* ============ style.css: how everything LOOKS ============ */
 
+/* Anything marked "hidden" stays hidden, even if a rule below gives it a layout */
+[hidden] { display: none !important; }
+
 body {
   font-family: "Segoe UI", system-ui, sans-serif;
   background: #f4f4f6;
@@ -152,7 +155,7 @@ li.done .age { opacity: 0.3; }
   position: absolute; top: 0; right: 0; bottom: 0;
   display: flex;
 }
-.swipe-actions button { width: 80px; border-radius: 0; color: white; }
+.swipe-actions button { width: 80px; padding: 0; border-radius: 0; color: white; } /* no side padding: "Watched" fits centered */
 .swipe-edit { background: #2e7d32; }   /* green */
 .swipe-delete { background: #d33; }    /* red */
 
@@ -188,14 +191,153 @@ summary { cursor: pointer; font-weight: 600; }
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
 }
 
+/* ---------- List page: Watch later | My list, search, sort, filter ---------- */
+input[type="search"], select, textarea, input[type="date"] {
+  font-size: 16px; /* 16px stops iPhone from zooming in */
+  font-family: inherit;
+  padding: 8px 10px;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+  background: white;
+}
+input[type="search"] { flex: 1; min-width: 0; }
+
+.sub-tabs { display: flex; border-bottom: 1px solid #e4e4e8; margin-bottom: 12px; }
+.sub-tab {
+  flex: 1;
+  padding: 10px 0;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: #777;
+}
+.sub-tab.active { color: #3b6ef5; border-bottom-color: #3b6ef5; font-weight: 600; }
+
+.toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.toolbar select { flex: 1; min-width: 0; min-height: 44px; }
+.toolbar button { min-height: 44px; }
+.toolbar .sort-dir { flex: 0 0 48px; padding: 0; }
+
+/* One entry: "Title (Year)" ... "★ 8.5" */
+.item-row { cursor: pointer; padding: 10px 4px; }
+.my-rating { color: #b8860b; font-weight: 600; white-space: nowrap; }
+.swipe-done { background: #3b6ef5; } /* "Watched": blue */
+
+/* The opened details of an entry */
+li.details { padding: 12px 4px 16px; background: #fafafb; }
+/* Poster: 30% of the details' width, so it fits any screen (but never huge on a PC) */
+.details .poster { float: right; width: 30%; max-width: 220px; border-radius: 6px; margin: 0 0 8px 12px; }
+.details dl { margin: 0; font-size: 14px; }
+.details dt { color: #888; font-size: 12px; margin-top: 8px; }
+.details dd { margin: 0; }
+.synopsis { clear: both; font-size: 14px; color: #444; line-height: 1.45; margin: 12px 0 8px; }
+/* Synopsis and review: straight edges on both sides */
+.synopsis, .details dd.justify { text-align: justify; hyphens: auto; -webkit-hyphens: auto; }
+.details-links a { margin-right: 16px; font-size: 14px; }
+
+/* A button that looks like a link ("+11 more", "Clear", …) */
+.link-btn { background: none; color: #3b6ef5; padding: 0 4px; font-size: 14px; }
+
+/* ---------- Pop-ups (sheet from the bottom on phones) ---------- */
+body.modal-open { overflow: hidden; }
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.35);
+}
+.modal {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 560px;
+  max-height: 90vh;
+  overflow-y: auto;
+  box-sizing: border-box;
+  background: white;
+  border-radius: 14px 14px 0 0;
+  padding: 20px;
+  padding-bottom: max(20px, env(safe-area-inset-bottom));
+}
+@media (min-width: 600px) {
+  .modal-backdrop { align-items: center; }
+  .modal { border-radius: 14px; }
+}
+.modal h2 { margin: 0 0 12px; }
+.modal-buttons { margin-top: 16px; }
+
+/* Add pop-up: the results scroll; the footer with "Add" stays visible */
+.search-form { flex-wrap: nowrap; }
+.results { flex: 1; min-height: 0; overflow-y: auto; margin: 4px 0 8px; }
+.result { display: flex; gap: 10px; padding: 8px 4px; cursor: pointer; }
+.result img, .no-thumb {
+  width: 46px; height: 69px;
+  flex-shrink: 0;
+  object-fit: cover;
+  border-radius: 4px;
+  background: #eee;
+}
+.result.selected { background: #eef2fe; outline: 2px solid #3b6ef5; outline-offset: -2px; border-radius: 6px; }
+.result.taken { opacity: 0.5; cursor: default; }
+.result-text { min-width: 0; }
+.overview {
+  font-size: 13px;
+  color: #666;
+  display: -webkit-box;
+  -webkit-line-clamp: 2; /* only 2 lines of the synopsis */
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.taken-note { font-size: 13px; color: #c62828; }
+.modal-footer { padding-top: 8px; border-top: 1px solid #eee; }
+
+/* Watch later | My list switch in the Add pop-up */
+.segmented { display: flex; gap: 4px; padding: 4px; margin-bottom: 8px; background: #f0f0f3; border-radius: 8px; }
+.seg { flex: 1; min-height: 40px; background: none; color: #555; }
+.seg.active { background: white; color: #3b6ef5; font-weight: 600; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); }
+
+/* Rating pop-up: 10 stars (a gold row on top of a grey row) */
+.stars-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.stars {
+  position: relative;
+  font-size: 28px;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: none;  /* sliding a finger over the stars doesn't scroll */
+  user-select: none;
+  -webkit-user-select: none;
+}
+.stars-base { color: #ddd; white-space: nowrap; }
+.stars-fill { position: absolute; top: 0; left: 0; overflow: hidden; white-space: nowrap; color: #f5b301; }
+.rating-text { font-weight: 600; min-width: 64px; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.chip { padding: 6px 12px; border-radius: 16px; background: #f0f0f3; color: #333; font-size: 14px; }
+.chip.active { background: #3b6ef5; color: white; }
+textarea { width: 100%; box-sizing: border-box; resize: vertical; }
+.date-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 12px 0 16px; }
+.date-row label { display: flex; align-items: center; gap: 6px; }
+.date-row input[type="checkbox"] { width: 22px; height: 22px; }
+
+/* Filter pop-up */
+.filter-section h3 { font-size: 15px; margin: 14px 0 8px; }
+.min-row { display: flex; align-items: center; gap: 6px; }
+
 /* ---------- Settings ---------- */
 .field { display: block; margin: 12px 0; font-size: 14px; color: #555; }
 .field input { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; }
 .field a { font-size: 13px; }
 .status { font-size: 14px; color: #555; white-space: pre-line; }
 
-/* Quieter grey buttons (backup, secondary actions) */
+/* A row of equal-width buttons */
 .buttons { display: flex; gap: 8px; }
-.buttons button, button.secondary { background: #eee; color: #444; min-height: 44px; flex: 1; }
+.buttons button { flex: 1; min-height: 44px; }
+/* Quieter grey buttons (backup, Cancel, …) */
+button.secondary { background: #eee; color: #444; min-height: 44px; }
+button:disabled { opacity: 0.5; cursor: default; }
 
 .credits li { overflow: visible; border: none; padding: 6px 0; font-size: 14px; color: #555; }
+.credit-logo { height: 16px; margin-bottom: 4px; } /* small: smaller than the app's own name */

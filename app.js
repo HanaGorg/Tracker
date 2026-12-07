@@ -49,7 +49,10 @@ function showView(view, list) {
     const active = item.dataset.view === view && (view !== "list" || item.dataset.list === list);
     item.classList.toggle("active", active);
   }
-  if (view === "list") setListsExpanded(true);
+  if (view === "list") {
+    setListsExpanded(true);
+    openList(list); // lists.js: load and draw this list
+  }
   if (view === "settings") showStorageStatus();
 
   // Remember it, so the app reopens where you left it.
@@ -198,6 +201,7 @@ importFile.addEventListener("change", async () => {
       return;
     }
     setTaskData(imported.tasks);
+    reloadCurrentList();
     alert("Backup loaded.");
   } else if (isTaskData(imported)) {
     // Older backup (from before the lists existed): tasks only.

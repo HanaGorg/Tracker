@@ -42,7 +42,8 @@ document.addEventListener("pointerdown", (e) => {
 // Put buttons behind `row` and let the row be dragged left to show them.
 // `actions` is a list like: [{ label: "Edit", className: "swipe-edit", onClick: ... }, ...]
 // Step 1: slide the row left. Step 2: tap a button. No pop-up needed.
-function makeSwipeable(li, row, actions) {
+// `onTap` (optional): what a plain tap on the row does (e.g. open a film's details).
+function makeSwipeable(li, row, actions, onTap) {
   const width = 80 * actions.length; // each button is 80px wide
 
   const box = document.createElement("div");
@@ -117,6 +118,8 @@ function makeSwipeable(li, row, actions) {
       e.stopPropagation();
       if (!moved) closeOpenRow();
       moved = false;
+    } else if (onTap) {
+      onTap();
     }
   }, true); // "true" = catch the click before the checkbox gets it
 }
