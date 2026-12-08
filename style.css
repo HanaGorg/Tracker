@@ -235,6 +235,47 @@ li.details { padding: 12px 4px 16px; background: #fafafb; }
 .synopsis, .details dd.justify { text-align: justify; hyphens: auto; -webkit-hyphens: auto; }
 .details-links a { margin-right: 16px; font-size: 14px; }
 
+/* Your own part of the details: "**My status:** Ongoing", one per line */
+.my-rows { clear: both; margin-top: 14px; padding-top: 10px; border-top: 1px solid #eee; font-size: 14px; }
+.my-row { margin: 4px 0; line-height: 1.45; }
+.my-row.justify { text-align: justify; hyphens: auto; -webkit-hyphens: auto; }
+
+/* Series: "Check ended & canceled shows" (My list only) */
+.check-btn { width: 100%; margin-bottom: 8px; font-size: 14px; }
+
+/* Series: season ratings in the pop-up */
+.stars.small { font-size: 22px; }
+.season-ratings { margin-bottom: 12px; }
+.season-rate-body { padding: 8px 0 4px 12px; }
+
+/* Tags on a row: "New" (green), "Ended"/"Canceled" (grey) */
+.item-row .tag { flex-shrink: 0; }
+.tag-new { background: #2e7d32; color: white; font-weight: 600; }
+.tag-over { background: #eee; color: #666; }
+
+/* Series: the +1 button next to the progress */
+.plus-one { padding: 2px 12px; margin-left: 6px; font-size: 14px; border-radius: 12px; min-height: 32px; }
+
+/* Series: the Seasons part of the details (each season opens on tap) */
+.seasons { clear: both; margin-top: 12px; }
+.seasons h4 { margin: 0 0 4px; font-size: 14px; color: #888; font-weight: normal; }
+.season-btn {
+  display: block;
+  width: 100%;
+  padding: 8px 0;
+  border-radius: 0;
+  background: none;
+  color: #222;
+  font-size: 14px;
+  text-align: left;
+  border-bottom: 1px solid #eee;
+}
+.season-body { padding: 0 0 8px 18px; }
+
+/* Series: My status and Progress in the pop-up */
+.modal-label { font-size: 14px; color: #555; font-weight: 600; margin: 12px 0 6px; }
+.progress-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
 /* A button that looks like a link ("+11 more", "Clear", …) */
 .link-btn { background: none; color: #3b6ef5; padding: 0 4px; font-size: 14px; }
 
@@ -266,6 +307,10 @@ body.modal-open { overflow: hidden; }
   .modal-backdrop { align-items: center; }
   .modal { border-radius: 14px; }
 }
+/* Nothing in a pop-up gets squeezed when it's long; the pop-up scrolls instead.
+   (Only the search results in "+ Add" shrink, so the Add button stays visible.) */
+.modal > * { flex-shrink: 0; }
+.modal > .results { flex-shrink: 1; }
 .modal h2 { margin: 0 0 12px; }
 .modal-buttons { margin-top: 16px; }
 
@@ -317,7 +362,7 @@ body.modal-open { overflow: hidden; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
 .chip { padding: 6px 12px; border-radius: 16px; background: #f0f0f3; color: #333; font-size: 14px; }
 .chip.active { background: #3b6ef5; color: white; }
-textarea { width: 100%; box-sizing: border-box; resize: vertical; }
+textarea { width: 100%; box-sizing: border-box; resize: vertical; min-height: 90px; } /* never too small to tap */
 .date-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 12px 0 16px; }
 .date-row label { display: flex; align-items: center; gap: 6px; }
 .date-row input[type="checkbox"] { width: 22px; height: 22px; }

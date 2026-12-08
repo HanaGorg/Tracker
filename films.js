@@ -22,7 +22,19 @@ LIST_CONFIGS.films = {
   plural: "films",
   laterLabel: "Watch later",
   doneAction: "Watched",     // swipe button on Watch later
-  dateLabel: "Watched on",
+
+  // Dates in the rating pop-up. "Watched on" is on (today) when you mark a film as watched
+  // or add it straight to My list; when editing, it is on only if a date was saved.
+  dateFields: [
+    { key: "watchedDate", label: "Watched on", defaultOn: (mode, item) => (mode === "edit" ? !!item.watchedDate : true) }
+  ],
+
+  // Your own part of the details (My list only).
+  myRows: (item) => [
+    ["My rating", `★ ${formatRating(item.myRating || 0)} / 10`],
+    ["Review", item.review, "justify"],
+    ["Watched on", item.watchedDate ? formatDate(item.watchedDate) : "—"]
+  ],
 
   needsKey: () => (loadApiKeys().tmdb ? null : "Add your TMDB key in ☰ → Settings first."),
 

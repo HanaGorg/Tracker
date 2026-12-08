@@ -1,8 +1,19 @@
-// lists.js: the list pages (Films now; Series, Anime, Games later).
+// lists.js: the list pages (Films, Series; Anime and Games later).
 //
 // Everything here works for ANY list. What is special about one list
-// (where to search, which details to show, which filters) lives in its own
-// small file (films.js, …), which adds itself to LIST_CONFIGS.
+// (where to search, which details to show, which filters, extra fields)
+// lives in its own small file (films.js, series.js, …), which adds itself to LIST_CONFIGS.
+//
+// Optional extras a list's config can provide (Series uses them):
+//   defaultSort      default sort per tab: { later: {key, dir}, mine: {key, dir} }
+//   sortValue        compute a sort value that isn't simply item[key]
+//   rowTags          small tags on a row, e.g. "New"
+//   initMine         set up an entry that is added straight to My list
+//   mergeFresh       how newly downloaded info is merged in (e.g. to notice status changes)
+//   modalExtras      extra fields in the rating pop-up (e.g. My status, Progress, season ratings)
+//   detailExtras     extra parts at the end of the details (e.g. Seasons)
+//   needsRefresh     which entries the daily update should refresh
+//   checkButton      a "check for updates" button in My list: { label, which }
 
 const LIST_CONFIGS = {};
 const QUICK_ANSWERS = ["Fantastic", "Good", "Okay", "So-so", "Atrocious", "Boring"];
@@ -10,7 +21,7 @@ const PREFS_KEY = "myTrackerListPrefs";
 
 // What is on screen right now.
 const current = {
-  key: null,        // "films", …
+  key: null,        // "films", "series", …
   config: null,     // that list's settings (from films.js, …)
   items: [],        // all entries of this list (both tabs)
   tab: "later",     // "later" (Watch later) or "mine" (My list)
@@ -38,7 +49,7 @@ function el(tag, props = {}, ...children) {
   return e;
 }
 
-// 8 -> "8", 7.5 -> "7.5"
+// 8 -> "8", 7.5 -> "7.5", 7.83 -> "7.8"
 function formatRating(r) {
   return Number.isInteger(r) ? String(r) : r.toFixed(1);
 }
@@ -72,6 +83,19 @@ function yearOf(s) {
   return s ? parseInt(s.slice(0, 4), 10) || null : null;
 }
 
+// A time (Date.now() number) -> that day as "YYYY-MM-DD" (local time)
+function dayOf(time) {
+  const d = new Date(time);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+// A field's values as a list, whether it holds a list ("genres") or one value ("showStatus").
+function valuesOf(item, key) {
+  const v = item[key];
+  if (Array.isArray(v)) return v;
+  return v === null || v === undefined || v === "" ? [] : [v];
+}
+
 // Long lists show the first 2, then "+N more" (tap to see all, "Show less" to fold back).
 function collapsibleList(values) {
   const span = el("span");
@@ -89,24 +113,192 @@ function collapsibleList(values) {
   return span;
 }
 
-// ---------- Remembered choices per list (tab, sort) ----------
+// ---------- Pieces used in pop-ups ----------
+
+// 10 stars: tap the left half of a star for x.5, the right half for a whole number,
+// or slide your finger. Returns { node, get(), set(value) }.
+function makeStarPicker(initial, size = "") {
+  let value = initial || 0;
+  const fill = el("div", { class: "stars-fill" }, "★★★★★★★★★★");
+  const stars = el("div", { class: "stars " + size }, el("div", { class: "stars-base" }, "★★★★★★★★★★"), fill);
+  const text = el("span", { class: "rating-text" });
+  const listeners = [];
+  function show() {
+    fill.style.width = value * 10 + "%";
+    text.textContent = `${formatRating(value)} / 10`;
+    listeners.forEach((f) => f(value));
+  }
+  function setFromPointer(e) {
+    const rect = stars.getBoundingClientRect();
+    const x = Math.min(Math.max(e.clientX - rect.left, 0), rect.width);
+    value = Math.max(0.5, Math.ceil((x / rect.width) * 20) / 2);
+    show();
+  }
+  let pressing = false;
+  stars.addEventListener("pointerdown", (e) => {
+    pressing = true;
+    stars.setPointerCapture(e.pointerId);
+    setFromPointer(e);
+  });
+  stars.addEventListener("pointermove", (e) => { if (pressing) setFromPointer(e); });
+  stars.addEventListener("pointerup", () => { pressing = false; });
+  stars.addEventListener("pointercancel", () => { pressing = false; });
+  const clear = el("button", { type: "button", class: "link-btn", onclick: () => { value = 0; show(); } }, "Clear");
+  show();
+  return {
+    node: el("div", { class: "stars-row" }, stars, text, clear),
+    get: () => value,
+    set: (v) => { value = v; show(); },
+    onChange: (f) => listeners.push(f)
+  };
+}
+
+// Review box with quick answers. The quick answers are visible only while the box is empty
+// or holds just a quick answer; tapping one puts that word in (replacing the previous one).
+// As soon as you write your own text they disappear, so a long review can't be erased by accident.
+// Returns { nodes, get() }.
+function makeReviewInput(initial, placeholder = "My review…") {
+  const review = el("textarea", { rows: 4, placeholder });
+  review.value = initial || "";
+  const chipButtons = QUICK_ANSWERS.map((word) =>
+    el("button", {
+      type: "button", class: "chip",
+      onclick: () => { review.value = word; update(); }
+    }, word));
+  const chips = el("div", { class: "chips" }, ...chipButtons);
+  function update() {
+    const text = review.value.trim();
+    chips.hidden = text !== "" && !QUICK_ANSWERS.includes(text);
+    for (const b of chipButtons) b.classList.toggle("active", b.textContent === text);
+  }
+  review.addEventListener("input", update);
+  update();
+  return { nodes: [chips, review], get: () => review.value.trim() };
+}
+
+// A row of buttons where exactly one is chosen (e.g. Watch later | My list).
+// If `onChange` returns false, the choice is cancelled and the previous one stays.
+function segmented(options, chosen, onChange) {
+  const box = el("div", { class: "segmented" });
+  let selected = chosen;
+  const buttons = options.map((option) => el("button", {
+    type: "button", class: "seg",
+    onclick: () => {
+      if (option.value === selected) return;
+      if (onChange(option.value) === false) return;
+      selected = option.value;
+      paint();
+    }
+  }, option.label));
+  function paint() {
+    buttons.forEach((b, i) => b.classList.toggle("active", options[i].value === selected));
+  }
+  box.append(...buttons);
+  paint();
+  return box;
+}
+
+// ---------- Remembered choices per list (tab, and a sort for each tab) ----------
+
+function readAllPrefs() {
+  try { return JSON.parse(localStorage.getItem(PREFS_KEY)) || {}; } catch (e) { return {}; }
+}
 
 function getPrefs(key) {
-  let all = {};
-  try { all = JSON.parse(localStorage.getItem(PREFS_KEY)) || {}; } catch (e) {}
-  return Object.assign({ tab: "later", sortKey: "listedAt", sortDir: "desc" }, all[key]);
+  const saved = readAllPrefs()[key] || {};
+  const defaults = (LIST_CONFIGS[key] && LIST_CONFIGS[key].defaultSort) || {};
+  const fallback = { key: "listedAt", dir: "desc" };
+  const savedSort = saved.sort || {};
+  return {
+    tab: saved.tab || "later",
+    sort: {
+      later: Object.assign({}, fallback, defaults.later, savedSort.later),
+      mine: Object.assign({}, fallback, defaults.mine, savedSort.mine)
+    }
+  };
 }
 
 function savePrefs(key, changes) {
-  let all = {};
-  try { all = JSON.parse(localStorage.getItem(PREFS_KEY)) || {}; } catch (e) {}
+  const all = readAllPrefs();
   all[key] = Object.assign(getPrefs(key), changes);
   localStorage.setItem(PREFS_KEY, JSON.stringify(all));
+}
+
+function currentSort() {
+  return getPrefs(current.key).sort[current.tab];
+}
+
+function setSort(changes) {
+  const prefs = getPrefs(current.key);
+  Object.assign(prefs.sort[current.tab], changes);
+  savePrefs(current.key, { sort: prefs.sort });
+  refreshItems();
 }
 
 function getFilters() {
   if (!filtersByList[current.key]) filtersByList[current.key] = {};
   return filtersByList[current.key];
+}
+
+// ---------- Getting newer info from the internet ----------
+
+// Merge downloaded info into an entry. Returns true if anything changed.
+function applyFresh(c, item, fresh) {
+  const before = JSON.stringify(item);
+  if (c.mergeFresh) c.mergeFresh(item, fresh);
+  else Object.assign(item, fresh);
+  return JSON.stringify(item) !== before;
+}
+
+// Refresh several entries one at a time. `onProgress(done, total)` is optional.
+// Returns how many changed, or null if the internet was lost on the way.
+async function refreshMany(c, items, onProgress) {
+  let changed = 0;
+  for (let i = 0; i < items.length; i++) {
+    if (onProgress) onProgress(i + 1, items.length);
+    let fresh;
+    try {
+      fresh = await c.fetchDetails(items[i].id);
+    } catch (e) {
+      if (!navigator.onLine) return null; // lost internet
+      continue;                           // a problem with this one entry: skip it
+    }
+    if (applyFresh(c, items[i], fresh)) {
+      await dbPut(c.store, items[i]);
+      changed++;
+    }
+  }
+  return changed;
+}
+
+// Once a day per list: refresh entries that can still change (e.g. series still airing),
+// so sorting, tags and filters use current info. Runs in the background.
+async function dailyRefresh(c, items) {
+  if (!c.needsRefresh || c.needsKey() || !navigator.onLine) return;
+  const stampKey = "myTrackerRefreshed-" + c.store;
+  if (localStorage.getItem(stampKey) === todayString()) return;
+  const changed = await refreshMany(c, items.filter(c.needsRefresh));
+  if (changed === null) return; // try again next time
+  localStorage.setItem(stampKey, todayString());
+  if (changed && current.config === c) refreshItems();
+}
+
+// The "check for updates" button in My list (e.g. ended & canceled shows).
+async function runCheckButton() {
+  const c = current.config;
+  const button = current.ui.checkBtn;
+  if (c.needsKey()) { alert(c.needsKey()); return; }
+  if (!navigator.onLine) { alert("No internet connection."); return; }
+  const targets = current.items.filter((i) => i.list === "mine" && c.checkButton.which(i));
+  if (!targets.length) { button.textContent = "Nothing to check"; return; }
+  button.disabled = true;
+  const changed = await refreshMany(c, targets, (done, total) => {
+    button.textContent = `Checking ${done} of ${total}…`;
+  });
+  button.disabled = false;
+  button.textContent = changed === null ? "Lost internet. Try again"
+    : changed ? `${changed} updated` : "All up to date";
+  if (changed && current.config === c) refreshItems();
 }
 
 // ---------- Opening a list ----------
@@ -133,6 +325,7 @@ async function openList(key) {
   if (token !== current.loadToken) return; // you switched to another list meanwhile
   current.items = items;
   refreshItems();
+  dailyRefresh(current.config, items); // quietly bring entries up to date (at most once a day)
 }
 
 // Reload the open list (e.g. after importing a backup).
@@ -144,7 +337,6 @@ function reloadCurrentList() {
 // (Built once, so the search bar keeps its text and the keyboard while you type.)
 function buildListPage(body) {
   const c = current.config;
-  const prefs = getPrefs(current.key);
 
   const laterTab = el("button", { type: "button", class: "sub-tab", onclick: () => switchTab("later") });
   const mineTab = el("button", { type: "button", class: "sub-tab", onclick: () => switchTab("mine") });
@@ -157,27 +349,28 @@ function buildListPage(body) {
 
   const sortSelect = el("select", {
     class: "sort-select",
-    onchange: (e) => { savePrefs(current.key, { sortKey: e.target.value }); refreshItems(); }
+    onchange: (e) => setSort({ key: e.target.value })
   }, ...c.sorts.map((s) => el("option", { value: s.key }, "Sort: " + s.label)));
-  sortSelect.value = prefs.sortKey;
 
   const dirBtn = el("button", {
     type: "button", class: "secondary sort-dir", "aria-label": "Sort direction",
-    onclick: () => {
-      const p = getPrefs(current.key);
-      savePrefs(current.key, { sortDir: p.sortDir === "desc" ? "asc" : "desc" });
-      refreshItems();
-    }
+    onclick: () => setSort({ dir: currentSort().dir === "desc" ? "asc" : "desc" })
   });
   const filterBtn = el("button", { type: "button", class: "secondary", onclick: openFilterModal });
+
+  // Optional "check for updates" button (My list only).
+  const checkBtn = c.checkButton
+    ? el("button", { type: "button", class: "secondary check-btn", onclick: runCheckButton }, c.checkButton.label)
+    : null;
 
   body.replaceChildren(
     el("div", { class: "sub-tabs" }, laterTab, mineTab),
     el("div", { class: "toolbar" }, search, addBtn),
     el("div", { class: "toolbar" }, sortSelect, dirBtn, filterBtn),
+    checkBtn,
     el("ul", { id: "items" })
   );
-  current.ui = { laterTab, mineTab, dirBtn, filterBtn };
+  current.ui = { laterTab, mineTab, sortSelect, dirBtn, filterBtn, checkBtn };
 }
 
 function switchTab(tab) {
@@ -204,7 +397,7 @@ function matchesFilters(item) {
     if (f.type === "min") {
       if (chosen > 0 && !(item[f.key] > chosen)) return false;
     } else if (chosen && chosen.size) {
-      if (!(item[f.key] || []).some((v) => chosen.has(v))) return false;
+      if (!valuesOf(item, f.key).some((v) => chosen.has(v))) return false;
     }
   }
   return true;
@@ -221,12 +414,12 @@ function activeFilterCount() {
 }
 
 // Entries without a value (e.g. no year) always go to the end.
-function sortItems(items, prefs) {
-  const key = prefs.sortKey;
-  const dir = prefs.sortDir === "desc" ? -1 : 1;
+function sortItems(items, sort, c) {
+  const valueOf = (item) => (c.sortValue ? c.sortValue(item, sort.key) : item[sort.key]);
+  const dir = sort.dir === "desc" ? -1 : 1;
   const isEmpty = (v) => v === null || v === undefined || v === "";
   items.sort((a, b) => {
-    const x = a[key], y = b[key];
+    const x = valueOf(a), y = valueOf(b);
     if (isEmpty(x) || isEmpty(y)) return isEmpty(x) === isEmpty(y) ? 0 : isEmpty(x) ? 1 : -1;
     if (typeof x === "string") return x.localeCompare(y) * dir;
     return (x - y) * dir;
@@ -239,7 +432,7 @@ function refreshItems() {
   const c = current.config;
   const ui = current.ui;
   if (!c || !ui) return;
-  const prefs = getPrefs(current.key);
+  const sort = currentSort();
 
   const later = current.items.filter((i) => i.list === "later");
   const mine = current.items.filter((i) => i.list === "mine");
@@ -247,13 +440,15 @@ function refreshItems() {
   ui.mineTab.textContent = `My list (${mine.length})`;
   ui.laterTab.classList.toggle("active", current.tab === "later");
   ui.mineTab.classList.toggle("active", current.tab === "mine");
-  ui.dirBtn.textContent = prefs.sortDir === "desc" ? "↓" : "↑";
+  ui.sortSelect.value = sort.key;
+  ui.dirBtn.textContent = sort.dir === "desc" ? "↓" : "↑";
   const n = activeFilterCount();
   ui.filterBtn.textContent = n ? `Filter (${n})` : "Filter";
+  if (ui.checkBtn) ui.checkBtn.hidden = current.tab !== "mine";
 
   const inTab = current.tab === "later" ? later : mine;
   const shown = inTab.filter(matchesSearch).filter(matchesFilters);
-  sortItems(shown, prefs);
+  sortItems(shown, sort, c);
 
   const ul = document.getElementById("items");
   ul.replaceChildren();
@@ -269,30 +464,38 @@ function refreshItems() {
   }
 }
 
-// One entry: "Title (Year)" on the left, my rating on the right (My list only).
+// One entry: "Title (Year)", any tags ("New"), and my rating on the right (My list only).
 function buildItemRow(item) {
   const c = current.config;
   const li = el("li");
   const row = el("div", { class: "row item-row" },
     el("span", { class: "title" }, item.title + (item.year ? ` (${item.year})` : "")));
+  for (const tag of c.rowTags ? c.rowTags(item) : []) {
+    row.append(el("span", { class: "tag " + (tag.className || "") }, tag.text));
+  }
   if (item.list === "mine") {
     row.append(el("span", { class: "my-rating" }, "★ " + formatRating(item.myRating || 0)));
   }
 
   const actions = item.list === "later"
     ? [
-        { label: c.doneAction, className: "swipe-done", onClick: () => openRatingModal(item, { moveToMine: true }) },
+        { label: c.doneAction, className: "swipe-done", onClick: () => openRatingModal(item, { mode: "done" }) },
         { label: "Delete", className: "swipe-delete", onClick: () => deleteItem(item) }
       ]
     : [
-        { label: "Edit", className: "swipe-edit", onClick: () => openRatingModal(item, {}) },
+        { label: "Edit", className: "swipe-edit", onClick: () => openRatingModal(item, { mode: "edit" }) },
         { label: "Delete", className: "swipe-delete", onClick: () => deleteItem(item) }
       ];
 
   // Tap: open this entry's details (and close any other).
-  makeSwipeable(li, row, actions, () => {
+  // Opening also counts as "seen", so tags like "New" disappear.
+  makeSwipeable(li, row, actions, async () => {
     const opening = current.expandedId !== item.id;
     current.expandedId = opening ? item.id : null;
+    if (opening) {
+      item.seenAt = Date.now();
+      await saveItem(c, item);
+    }
     refreshItems();
     if (opening) refreshDetails(item);
   });
@@ -307,21 +510,38 @@ function buildDetails(item) {
     li.append(el("img", { class: "poster", src: c.posterUrl(item.poster), alt: "", loading: "lazy" }));
   }
 
-  const dl = el("dl");
-  const add = (label, value, ddClass = "") => {
-    if (value === null || value === undefined || value === "" || (Array.isArray(value) && !value.length)) return;
-    dl.append(el("dt", {}, label), el("dd", { class: ddClass }, Array.isArray(value) ? collapsibleList(value) : value));
+  // What the list's own buttons inside the details (like +1) use to save a change.
+  const ctx = {
+    save: async () => {
+      item.updatedAt = Date.now();
+      await saveItem(c, item);
+      refreshItems();
+    }
   };
-  for (const [label, value] of c.detailRows(item)) add(label, value);
-  if (item.list === "mine") {
-    add("My rating", `★ ${formatRating(item.myRating || 0)} / 10`);
-    add("Review", item.review, "justify");
-    add(c.dateLabel, item.watchedDate ? formatDate(item.watchedDate) : "—");
+
+  const isEmpty = (v) => v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length);
+
+  // Info from the internet: small grey label, value below.
+  const dl = el("dl");
+  for (const [label, value, ddClass] of c.detailRows(item)) {
+    if (isEmpty(value)) continue;
+    dl.append(el("dt", {}, label), el("dd", { class: ddClass || "" }, Array.isArray(value) ? collapsibleList(value) : value));
   }
-  add("Added", formatDate(item.addedDate));
+  dl.append(el("dt", {}, "Added"), el("dd", {}, formatDate(item.addedDate)));
   li.append(dl);
 
+  // Your own part (My list only): "**My status:** Ongoing" on one line.
+  if (item.list === "mine") {
+    const mineBox = el("div", { class: "my-rows" });
+    for (const [label, value, rowClass] of c.myRows(item, ctx)) {
+      if (isEmpty(value)) continue;
+      mineBox.append(el("div", { class: "my-row " + (rowClass || "") }, el("strong", {}, label + ": "), value));
+    }
+    li.append(mineBox);
+  }
+
   if (item.synopsis) li.append(el("p", { class: "synopsis" }, item.synopsis));
+  if (c.detailExtras) li.append(...c.detailExtras(item));
 
   const links = el("div", { class: "details-links" });
   for (const [label, href] of c.links(item)) {
@@ -342,11 +562,9 @@ async function refreshDetails(item) {
   } catch (e) {
     return;
   }
-  const updated = Object.assign({}, item, fresh);
-  if (JSON.stringify(updated) === JSON.stringify(item)) return; // nothing new
-  Object.assign(item, fresh);
+  if (!applyFresh(c, item, fresh)) return; // nothing new
   await dbPut(c.store, item);
-  if (current.config === c && current.expandedId === item.id) refreshItems();
+  if (current.config === c) refreshItems();
 }
 
 // ---------- Saving and deleting ----------
@@ -393,16 +611,9 @@ function openAddModal() {
   const form = el("form", { class: "search-form" }, input, el("button", { type: "submit" }, "Search"));
   const message = el("p", { class: "hint" }, c.needsKey() || "");
   const results = el("ul", { class: "results" });
-
-  const laterBtn = el("button", { type: "button", class: "seg active" }, c.laterLabel);
-  const mineBtn = el("button", { type: "button", class: "seg" }, "My list");
-  function setTarget(t) {
-    target = t;
-    laterBtn.classList.toggle("active", t === "later");
-    mineBtn.classList.toggle("active", t === "mine");
-  }
-  laterBtn.addEventListener("click", () => setTarget("later"));
-  mineBtn.addEventListener("click", () => setTarget("mine"));
+  const targetSwitch = segmented(
+    [{ value: "later", label: c.laterLabel }, { value: "mine", label: "My list" }],
+    "later", (v) => { target = v; });
 
   const cancelBtn = el("button", { type: "button", class: "secondary" }, "Cancel");
   const addBtn = el("button", { type: "button", disabled: true }, "Add");
@@ -410,9 +621,7 @@ function openAddModal() {
   const modal = openModal(
     el("h2", {}, `Add ${c.singular}`),
     form, message, results,
-    el("div", { class: "modal-footer" },
-      el("div", { class: "segmented" }, laterBtn, mineBtn),
-      el("div", { class: "buttons" }, cancelBtn, addBtn))
+    el("div", { class: "modal-footer" }, targetSwitch, el("div", { class: "buttons" }, cancelBtn, addBtn))
   );
   cancelBtn.addEventListener("click", modal.close);
 
@@ -473,15 +682,17 @@ function openAddModal() {
       addBtn.textContent = "Add";
       return;
     }
+    const now = Date.now();
     const item = Object.assign({}, details, {
       id: selected.id,
       list: target,
-      listedAt: Date.now(),      // when it entered its current list (for "Date added" sorting)
+      listedAt: now,             // when it entered its current list (for "Date added" sorting)
+      updatedAt: now,            // when you last changed it (for "Last updated" sorting)
       addedDate: todayString(),  // when it was first added to the app
       myRating: 0,
-      review: "",
-      watchedDate: null
+      review: ""
     });
+    if (target === "mine" && c.initMine) c.initMine(item);
     await saveItem(c, item);
     modal.close();
     if (current.config === c) {
@@ -489,82 +700,48 @@ function openAddModal() {
       savePrefs(current.key, { tab: target });
       refreshItems();
     }
-    if (target === "mine") openRatingModal(item, { isNew: true, config: c });
+    if (target === "mine") openRatingModal(item, { mode: "new", config: c });
   });
 
   input.focus();
 }
 
-// Rating pop-up: used for "Watched" (moves to My list), "Edit", and right after adding to My list.
-function openRatingModal(item, { moveToMine = false, isNew = false, config = current.config } = {}) {
+// Rating pop-up. `mode`:
+//   "done" = Watched/Start from Watch later (moves it to My list)
+//   "new"  = right after adding straight to My list
+//   "edit" = Edit in My list
+function openRatingModal(item, { mode = "edit", config = current.config } = {}) {
   const c = config;
-  let rating = item.myRating || 0;
+  const stars = makeStarPicker(item.myRating);
+  const review = makeReviewInput(item.review);
 
-  // 10 stars: a grey row, with a gold row on top cut to the right width.
-  const fill = el("div", { class: "stars-fill" }, "★★★★★★★★★★");
-  const stars = el("div", { class: "stars" }, el("div", { class: "stars-base" }, "★★★★★★★★★★"), fill);
-  const ratingText = el("span", { class: "rating-text" });
-  function showRating() {
-    fill.style.width = rating * 10 + "%";
-    ratingText.textContent = `${formatRating(rating)} / 10`;
-  }
-  // Left half of a star = x.5, right half = whole number. You can also slide your finger.
-  function setFromPointer(e) {
-    const rect = stars.getBoundingClientRect();
-    const x = Math.min(Math.max(e.clientX - rect.left, 0), rect.width);
-    rating = Math.max(0.5, Math.ceil((x / rect.width) * 20) / 2);
-    showRating();
-  }
-  let pressing = false;
-  stars.addEventListener("pointerdown", (e) => {
-    pressing = true;
-    stars.setPointerCapture(e.pointerId);
-    setFromPointer(e);
-  });
-  stars.addEventListener("pointermove", (e) => { if (pressing) setFromPointer(e); });
-  stars.addEventListener("pointerup", () => { pressing = false; });
-  stars.addEventListener("pointercancel", () => { pressing = false; });
-  const clearBtn = el("button", { type: "button", class: "link-btn", onclick: () => { rating = 0; showRating(); } }, "Clear");
-  showRating();
-
-  const review = el("textarea", { rows: 4, placeholder: "My review…" });
-  review.value = item.review || "";
-
-  // Quick answers: visible only while the review box is empty or holds just a quick answer.
-  // Tapping one puts that word in the box (replacing the previous quick answer).
-  // As soon as you write your own text, they disappear, so a long review can't be erased by accident.
-  const chipButtons = QUICK_ANSWERS.map((word) =>
-    el("button", {
-      type: "button", class: "chip",
-      onclick: () => { review.value = word; updateChips(); }
-    }, word));
-  const chips = el("div", { class: "chips" }, ...chipButtons);
-  function updateChips() {
-    const text = review.value.trim();
-    chips.hidden = text !== "" && !QUICK_ANSWERS.includes(text);
-    for (const b of chipButtons) b.classList.toggle("active", b.textContent === text);
-  }
-  review.addEventListener("input", updateChips);
-  updateChips();
-
-  // Date: on by default with today's date; switch off for "don't remember".
-  const dateOn = el("input", { type: "checkbox" });
-  dateOn.checked = moveToMine || isNew || !!item.watchedDate;
+  // Dates (e.g. "Watched on", or "Started on" + "Finished on"), each with an on/off switch.
   // `max`: the picker doesn't offer days after today.
-  const dateInput = el("input", { type: "date", value: item.watchedDate || todayString(), max: todayString() });
-  const syncDate = () => { dateInput.disabled = !dateOn.checked; };
-  dateOn.addEventListener("change", syncDate);
-  syncDate();
+  const dates = c.dateFields.map((field) => {
+    const on = el("input", { type: "checkbox" });
+    on.checked = field.defaultOn(mode, item);
+    const input = el("input", { type: "date", value: item[field.key] || todayString(), max: todayString() });
+    const labelText = el("span", {}, " " + field.label);
+    const sync = () => { input.disabled = !on.checked; };
+    on.addEventListener("change", sync);
+    sync();
+    return { field, on, input, labelText, row: el("div", { class: "date-row" }, el("label", {}, on, labelText), input) };
+  });
+
+  // The list's own extra fields (e.g. My status, Progress and season ratings for Series).
+  const extras = c.modalExtras ? c.modalExtras(item, mode, { stars, dates }) : null;
 
   const cancelBtn = el("button", { type: "button", class: "secondary" }, "Cancel");
   const saveBtn = el("button", { type: "button" }, "Save");
 
   const modal = openModal(
     el("h2", {}, item.title),
-    el("div", { class: "stars-row" }, stars, ratingText, clearBtn),
-    chips,
-    review,
-    el("div", { class: "date-row" }, el("label", {}, dateOn, " " + c.dateLabel), dateInput),
+    ...(extras && extras.top ? extras.top : []),
+    stars.node,
+    ...(extras && extras.afterStars ? extras.afterStars : []),
+    ...review.nodes,
+    ...(extras && extras.nodes ? extras.nodes : []),
+    ...dates.map((d) => d.row),
     el("div", { class: "buttons" }, cancelBtn, saveBtn)
   );
   cancelBtn.addEventListener("click", modal.close);
@@ -572,17 +749,26 @@ function openRatingModal(item, { moveToMine = false, isNew = false, config = cur
   saveBtn.addEventListener("click", async () => {
     // Some pickers (and typing on a PC) can still give a future date: refuse it here too.
     // ("YYYY-MM-DD" text compares correctly as text.)
-    if (dateOn.checked && dateInput.value > todayString()) {
-      alert("The date can't be in the future.");
-      return;
+    for (const d of dates) {
+      if (d.on.checked && d.input.value > todayString()) {
+        alert(`"${d.labelText.textContent.trim()}" can't be in the future.`);
+        return;
+      }
     }
-    item.myRating = rating;
-    item.review = review.value.trim();
-    item.watchedDate = dateOn.checked && dateInput.value ? dateInput.value : null;
-    if (moveToMine) {
+    const problem = extras && extras.validate ? extras.validate() : null;
+    if (problem) { alert(problem); return; }
+
+    item.myRating = stars.get();
+    item.review = review.get();
+    for (const d of dates) {
+      item[d.field.key] = d.on.checked && d.input.value ? d.input.value : null;
+    }
+    if (extras) extras.apply(item); // may also set myRating (e.g. the average of season ratings)
+    if (mode === "done") {
       item.list = "mine";
       item.listedAt = Date.now();
     }
+    item.updatedAt = Date.now();
     await saveItem(c, item);
     modal.close();
     refreshItems();
@@ -616,9 +802,9 @@ function openFilterModal() {
     } else {
       const counts = new Map();
       for (const item of inTab) {
-        for (const v of new Set(item[f.key] || [])) counts.set(v, (counts.get(v) || 0) + 1);
+        for (const v of new Set(valuesOf(item, f.key))) counts.set(v, (counts.get(v) || 0) + 1);
       }
-      const values = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+      const values = [...counts.entries()].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])));
       if (!values.length) section.append(el("p", { class: "hint" }, "Nothing to filter yet."));
 
       const box = el("div", { class: "chips" });
