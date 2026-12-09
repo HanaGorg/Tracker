@@ -474,8 +474,9 @@ LIST_CONFIGS.series = {
   // Your own part of the details (My list only), with the +1 button.
   myRows(item, ctx) {
     const next = nextEpisode(item);
+    // Abandoned: +1 is off (change the episode with Edit instead).
     const plusOne = el("button", {
-      type: "button", class: "plus-one", disabled: !next,
+      type: "button", class: "plus-one", disabled: !next || item.myStatus === "Abandoned",
       onclick: async () => {
         const n = nextEpisode(item);
         if (!n) return;

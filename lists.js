@@ -14,6 +14,10 @@
 //   detailExtras     extra parts at the end of the details (e.g. Seasons)
 //   needsRefresh     which entries the daily update should refresh
 //   checkButton      a "check for updates" button in My list: { label, which }
+//   fetchMany        update many entries in one request (Anime): ids -> Map(id -> fresh info)
+//
+// `doneAction` and `dateFields` can also be functions of the entry,
+// when entries of one list behave differently (Anime: films vs. series).
 
 const LIST_CONFIGS = {};
 const QUICK_ANSWERS = ["Fantastic", "Good", "Okay", "So-so", "Atrocious", "Boring"];
@@ -250,10 +254,35 @@ function applyFresh(c, item, fresh) {
   return JSON.stringify(item) !== before;
 }
 
-// Refresh several entries one at a time. `onProgress(done, total)` is optional.
+// Refresh several entries. `onProgress(done, total)` is optional.
 // Returns how many changed, or null if the internet was lost on the way.
 async function refreshMany(c, items, onProgress) {
   let changed = 0;
+
+  // Lists that can update many entries in one request (Anime): 25 at a time.
+  if (c.fetchMany) {
+    for (let i = 0; i < items.length; i += 25) {
+      const chunk = items.slice(i, i + 25);
+      if (onProgress) onProgress(Math.min(i + 25, items.length), items.length);
+      let freshById;
+      try {
+        freshById = await c.fetchMany(chunk.map((item) => item.id));
+      } catch (e) {
+        if (!navigator.onLine) return null;
+        continue;
+      }
+      for (const item of chunk) {
+        const fresh = freshById.get(item.id);
+        if (fresh && applyFresh(c, item, fresh)) {
+          await dbPut(c.store, item);
+          changed++;
+        }
+      }
+    }
+    return changed;
+  }
+
+  // Otherwise: one entry at a time.
   for (let i = 0; i < items.length; i++) {
     if (onProgress) onProgress(i + 1, items.length);
     let fresh;
@@ -363,13 +392,13 @@ function buildListPage(body) {
     ? el("button", { type: "button", class: "secondary check-btn", onclick: runCheckButton }, c.checkButton.label)
     : null;
 
-  body.replaceChildren(
+  body.replaceChildren(...[
     el("div", { class: "sub-tabs" }, laterTab, mineTab),
     el("div", { class: "toolbar" }, search, addBtn),
     el("div", { class: "toolbar" }, sortSelect, dirBtn, filterBtn),
     checkBtn,
     el("ul", { id: "items" })
-  );
+  ].filter(Boolean)); // leave out the check button if this list has none (otherwise "null" shows up)
   current.ui = { laterTab, mineTab, sortSelect, dirBtn, filterBtn, checkBtn };
 }
 
@@ -477,9 +506,10 @@ function buildItemRow(item) {
     row.append(el("span", { class: "my-rating" }, "★ " + formatRating(item.myRating || 0)));
   }
 
+  const doneLabel = typeof c.doneAction === "function" ? c.doneAction(item) : c.doneAction;
   const actions = item.list === "later"
     ? [
-        { label: c.doneAction, className: "swipe-done", onClick: () => openRatingModal(item, { mode: "done" }) },
+        { label: doneLabel, className: "swipe-done", onClick: () => openRatingModal(item, { mode: "done" }) },
         { label: "Delete", className: "swipe-delete", onClick: () => deleteItem(item) }
       ]
     : [
@@ -673,27 +703,15 @@ function openAddModal() {
     if (!selected) return;
     addBtn.disabled = true;
     addBtn.textContent = "Adding…";
-    let details;
+    let item;
     try {
-      details = await c.fetchDetails(selected.id);
+      item = await addEntry(c, selected.id, target);
     } catch (err) {
       message.textContent = err.message;
       addBtn.disabled = false;
       addBtn.textContent = "Add";
       return;
     }
-    const now = Date.now();
-    const item = Object.assign({}, details, {
-      id: selected.id,
-      list: target,
-      listedAt: now,             // when it entered its current list (for "Date added" sorting)
-      updatedAt: now,            // when you last changed it (for "Last updated" sorting)
-      addedDate: todayString(),  // when it was first added to the app
-      myRating: 0,
-      review: ""
-    });
-    if (target === "mine" && c.initMine) c.initMine(item);
-    await saveItem(c, item);
     modal.close();
     if (current.config === c) {
       current.tab = target; // show the tab it was added to
@@ -704,6 +722,56 @@ function openAddModal() {
   });
 
   input.focus();
+}
+
+// Download an entry's details and save it to Watch later ("later") or My list ("mine").
+async function addEntry(c, id, target) {
+  const details = await c.fetchDetails(id);
+  const now = Date.now();
+  const item = Object.assign({}, details, {
+    id,
+    list: target,
+    listedAt: now,             // when it entered its current list (for "Date added" sorting)
+    updatedAt: now,            // when you last changed it (for "Last updated" sorting)
+    addedDate: todayString(),  // when it was first added to the app
+    myRating: 0,
+    review: ""
+  });
+  if (target === "mine" && c.initMine) c.initMine(item);
+  await saveItem(c, item);
+  return item;
+}
+
+// Small "Add to…" pop-up for something you already see (e.g. in an anime's Franchise section).
+// Watch later: added, and you stay where you are. My list: the rating pop-up opens.
+function openQuickAddModal(c, id, title) {
+  let target = "later";
+  const message = el("p", { class: "hint" });
+  const cancelBtn = el("button", { type: "button", class: "secondary" }, "Cancel");
+  const addBtn = el("button", { type: "button" }, "Add");
+  const modal = openModal(
+    el("h2", {}, `Add “${title}”`),
+    message,
+    segmented([{ value: "later", label: c.laterLabel }, { value: "mine", label: "My list" }], "later", (v) => { target = v; }),
+    el("div", { class: "buttons" }, cancelBtn, addBtn)
+  );
+  cancelBtn.addEventListener("click", modal.close);
+  addBtn.addEventListener("click", async () => {
+    addBtn.disabled = true;
+    addBtn.textContent = "Adding…";
+    let item;
+    try {
+      item = await addEntry(c, id, target);
+    } catch (err) {
+      message.textContent = err.message;
+      addBtn.disabled = false;
+      addBtn.textContent = "Add";
+      return;
+    }
+    modal.close();
+    refreshItems(); // the details stay open; the button now says "In My list" / "In Watch later"
+    if (target === "mine") openRatingModal(item, { mode: "new", config: c });
+  });
 }
 
 // Rating pop-up. `mode`:
@@ -717,7 +785,8 @@ function openRatingModal(item, { mode = "edit", config = current.config } = {}) 
 
   // Dates (e.g. "Watched on", or "Started on" + "Finished on"), each with an on/off switch.
   // `max`: the picker doesn't offer days after today.
-  const dates = c.dateFields.map((field) => {
+  const fields = typeof c.dateFields === "function" ? c.dateFields(item) : c.dateFields;
+  const dates = fields.map((field) => {
     const on = el("input", { type: "checkbox" });
     on.checked = field.defaultOn(mode, item);
     const input = el("input", { type: "date", value: item[field.key] || todayString(), max: todayString() });

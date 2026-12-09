@@ -272,6 +272,15 @@ li.details { padding: 12px 4px 16px; background: #fafafb; }
 }
 .season-body { padding: 0 0 8px 18px; }
 
+/* Anime: the Franchise section (one line per entry, tap to open) */
+.related-btn { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.related-btn.this { font-weight: 600; cursor: default; }
+.related-right { color: #b8860b; font-weight: 600; white-space: nowrap; }
+.related-add { margin-top: 8px; }
+.total-rating { margin-top: 10px; }
+.franchise-nav { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 4px; }
+.franchise-nav .link-btn:disabled { color: #bbb; }
+
 /* Series: My status and Progress in the pop-up */
 .modal-label { font-size: 14px; color: #555; font-weight: 600; margin: 12px 0 6px; }
 .progress-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
