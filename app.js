@@ -73,41 +73,68 @@ for (const tab of document.querySelectorAll(".list-tab")) {
 // ---------- Settings: API keys ----------
 
 const tmdbInput = document.getElementById("key-tmdb");
-const rawgInput = document.getElementById("key-rawg");
+const steamInput = document.getElementById("key-steam"); // the Steam helper's address
+const itadInput = document.getElementById("key-itad");
 const savedKeys = loadApiKeys();
 tmdbInput.value = savedKeys.tmdb || "";
-rawgInput.value = savedKeys.rawg || "";
+steamInput.value = savedKeys.steam || "";
+itadInput.value = savedKeys.itad || "";
 
-// Try a key: true = works, false = refused, null = couldn't check (e.g. no internet).
+// Try a key. Returns the answer's status number (200 = fine, 401 = key refused, 500+ = their
+// site has problems), or null if there was no answer (within 20 seconds).
 async function tryRequest(makeRequest) {
   try {
-    const response = await makeRequest();
-    return response.ok;
+    const tooSlow = new Promise((resolve, reject) => setTimeout(reject, 20000));
+    const response = await Promise.race([makeRequest(), tooSlow]);
+    return response.status;
   } catch (e) {
     return null;
   }
 }
 
-function keyResult(name, key, ok) {
+function keyResult(name, key, status) {
   if (!key) return `${name}: not set`;
-  if (ok === true) return `${name}: ✓ works`;
-  if (ok === false) return `${name}: ✗ key not accepted, check it was copied fully`;
-  return `${name}: couldn't check (no internet?)`;
+  if (status === null) return `${name}: no answer (no internet, or ${name} is down). Your key may be fine.`;
+  if (status >= 200 && status < 300) return `${name}: ✓ works`;
+  if (status === 401 || status === 403) return `${name}: ✗ key not accepted, check it was copied fully`;
+  return `${name}: ${name} is having problems (error ${status}). Your key may be fine.`;
 }
 
 document.getElementById("keys-save").addEventListener("click", async () => {
-  const keys = { tmdb: tmdbInput.value.trim(), rawg: rawgInput.value.trim() };
+  const keys = { tmdb: tmdbInput.value.trim(), steam: steamInput.value.trim(), itad: itadInput.value.trim() };
   saveApiKeys(keys);
 
   const status = document.getElementById("keys-status");
   status.textContent = "Saved. Testing…";
 
-  const tmdbOk = keys.tmdb ? await tryRequest(() => tmdbFetch("/configuration")) : null;
-  const rawgOk = keys.rawg
-    ? await tryRequest(() => fetch(`https://api.rawg.io/api/genres?page_size=1&key=${encodeURIComponent(keys.rawg)}`))
-    : null;
+  const tmdbStatus = keys.tmdb ? await tryRequest(() => tmdbFetch("/configuration")) : null;
 
-  status.textContent = "Saved.\n" + keyResult("TMDB", keys.tmdb, tmdbOk) + "\n" + keyResult("RAWG", keys.rawg, rawgOk);
+  // Test the Steam helper by asking for one game (Portal 2).
+  let steamResult = "not set";
+  if (keys.steam) {
+    try {
+      const game = (await steamItems([620])).get(620);
+      steamResult = game ? "✓ works" : "✗ it answered, but without any game info";
+    } catch (e) {
+      steamResult = "✗ " + e.message;
+    }
+  }
+
+  // Test IsThereAnyDeal (it goes through the helper too).
+  let itadResult = "not set";
+  if (keys.itad && !keys.steam) itadResult = "needs the Steam helper address";
+  else if (keys.itad) {
+    itadCache.clear(); // so a new key is really tested
+    try {
+      const data = await loadItad(620);
+      itadResult = !data.found ? "✗ it answered, but didn't find the test game"
+        : data.problems.length ? "partly works. " + data.problems.join(" ") : "✓ works";
+    } catch (e) {
+      itadResult = "✗ " + e.message + " If the Steam helper works, paste its newest code into Cloudflare.";
+    }
+  }
+
+  status.textContent = "Saved.\n" + keyResult("TMDB", keys.tmdb, tmdbStatus) + "\nSteam helper: " + steamResult + "\nITAD: " + itadResult;
 });
 
 // ---------- Settings: storage protection ----------

@@ -8,6 +8,8 @@
 //   defaultSort      default sort per tab: { later: {key, dir}, mine: {key, dir} }
 //   sortValue        compute a sort value that isn't simply item[key]
 //   rowTags          small tags on a row, e.g. "New"
+//   afterAddLater    something to ask after adding to Watch/Play later (Games: do you own it?)
+//   rowRight         something at the right end of a row (Games: the price)
 //   initMine         set up an entry that is added straight to My list
 //   mergeFresh       how newly downloaded info is merged in (e.g. to notice status changes)
 //   modalExtras      extra fields in the rating pop-up (e.g. My status, Progress, season ratings)
@@ -268,7 +270,8 @@ async function refreshMany(c, items, onProgress) {
       try {
         freshById = await c.fetchMany(chunk.map((item) => item.id));
       } catch (e) {
-        if (!navigator.onLine) return null;
+        // Lost internet, or the daily update failed: stop, and try again next time.
+        if (!navigator.onLine || !onProgress) return null;
         continue;
       }
       for (const item of chunk) {
@@ -502,6 +505,8 @@ function buildItemRow(item) {
   for (const tag of c.rowTags ? c.rowTags(item) : []) {
     row.append(el("span", { class: "tag " + (tag.className || "") }, tag.text));
   }
+  const right = c.rowRight ? c.rowRight(item) : null;
+  if (right) row.append(right);
   if (item.list === "mine") {
     row.append(el("span", { class: "my-rating" }, "★ " + formatRating(item.myRating || 0)));
   }
@@ -719,6 +724,7 @@ function openAddModal() {
       refreshItems();
     }
     if (target === "mine") openRatingModal(item, { mode: "new", config: c });
+    else if (c.afterAddLater) c.afterAddLater(item);
   });
 
   input.focus();
@@ -771,6 +777,7 @@ function openQuickAddModal(c, id, title) {
     modal.close();
     refreshItems(); // the details stay open; the button now says "In My list" / "In Watch later"
     if (target === "mine") openRatingModal(item, { mode: "new", config: c });
+    else if (c.afterAddLater) c.afterAddLater(item);
   });
 }
 

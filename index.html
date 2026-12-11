@@ -99,18 +99,21 @@
       <section id="view-settings" class="view" hidden>
         <h2>API keys</h2>
         <p class="hint">
-          Needed to look up films and series (TMDB) and games (RAWG).
-          Anime (AniList) needs no key. Keys are saved only on this device.
+          Needed to look up films and series (TMDB) and games (Steam helper).
+          Anime (AniList) needs no key. These are saved only on this device.
         </p>
         <label class="field">TMDB key
           <input id="key-tmdb" type="text" autocomplete="off" spellcheck="false">
           <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">Get a TMDB key</a>
         </label>
-        <label class="field">RAWG key
-          <input id="key-rawg" type="text" autocomplete="off" spellcheck="false">
-          <a href="https://rawg.io/apidocs" target="_blank" rel="noopener">Get a RAWG key</a>
+        <label class="field">Steam helper address
+          <input id="key-steam" type="text" autocomplete="off" spellcheck="false" placeholder="https://….workers.dev">
         </label>
-        <button type="button" id="keys-save">Save and test keys</button>
+        <label class="field">IsThereAnyDeal (ITAD) key: discount history and Steam keys (optional)
+          <input id="key-itad" type="text" autocomplete="off" spellcheck="false">
+          <a href="https://isthereanydeal.com/apps/my/" target="_blank" rel="noopener">Get an ITAD key</a>
+        </label>
+        <button type="button" id="keys-save">Save and test</button>
         <p id="keys-status" class="status"></p>
 
         <h2>Backup</h2>
@@ -131,8 +134,9 @@
             Film and series data: <a href="https://www.themoviedb.org" target="_blank" rel="noopener">TMDB</a>.
             This product uses the TMDB API but is not endorsed or certified by TMDB.</li>
           <li>Anime data: <a href="https://anilist.co" target="_blank" rel="noopener">AniList</a>.</li>
-          <li>Game data: <a href="https://rawg.io" target="_blank" rel="noopener">RAWG</a>.</li>
-          <li>Game prices: <a href="https://www.cheapshark.com" target="_blank" rel="noopener">CheapShark</a>.</li>
+          <li>Game data and prices: <a href="https://store.steampowered.com" target="_blank" rel="noopener">Steam</a>.
+            This app is not affiliated with Valve.</li>
+          <li>Discount history and Steam keys: <a href="https://isthereanydeal.com" target="_blank" rel="noopener">IsThereAnyDeal</a>.</li>
         </ul>
       </section>
 
@@ -148,6 +152,7 @@
   <script src="films.js"></script>
   <script src="series.js"></script>
   <script src="anime.js"></script>
+  <script src="games.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
