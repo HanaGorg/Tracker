@@ -23,6 +23,7 @@ async function steamJson(path, params, headers = {}) {
     throw new Error("The Steam helper's address looks wrong. Check it in ☰ → Settings.");
   }
   for (const [name, value] of Object.entries(params)) url.searchParams.set(name, value);
+  url.searchParams.set("cc", steamCountry()[0]); // prices for the country chosen in Settings
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20000); // give up after 20 seconds
@@ -66,15 +67,20 @@ function steamReleaseDate(m) {
   return time && !r.is_coming_soon && !m.is_coming_soon ? dayOf(time * 1000) : "";
 }
 
+// "2 880,00₸" -> "2 880.00₸": decimals with a dot, not a comma.
+function dotDecimals(text) {
+  return (text || "").replace(/(\d),(\d{1,2})(?!\d)/g, "$1.$2");
+}
+
 // One version of a game in our own shape.
 function editionFrom(o) {
   return {
     id: o.packageid,
     title: o.purchase_option_name,
     cents: Number(o.final_price_in_cents) || 0,
-    priceText: o.formatted_final_price || "",
+    priceText: dotDecimals(o.formatted_final_price),
     discount: o.discount_pct || 0,
-    oldPriceText: o.discount_pct > 0 ? o.formatted_original_price || "" : ""
+    oldPriceText: o.discount_pct > 0 ? dotDecimals(o.formatted_original_price) : ""
   };
 }
 
@@ -94,7 +100,7 @@ function steamOffers(m) {
     cents: Number(o.final_price_in_cents) || 0,
     percent: o.bundle_discount_pct || 0,                  // the bundle's own discount
     wholeOnly: !o.bundleid || !!o.must_purchase_as_set,   // can't be bought without the parts you own
-    price: o.formatted_final_price || "",
+    price: dotDecimals(o.formatted_final_price),
     discount: o.combined_discount_pct || o.discount_pct || o.bundle_discount_pct || 0,
     games: o.included_game_count || 0,
     url: STEAM_STORE + (o.bundleid ? `bundle/${o.bundleid}/` : `sub/${o.packageid}/`)
@@ -107,8 +113,8 @@ function steamOffers(m) {
     editions,
     isFree,
     price: isFree ? 0 : own ? Number(own.final_price_in_cents) / 100 : null, // for sorting; null = unavailable
-    priceText: own && !isFree ? own.formatted_final_price : "",
-    oldPriceText: onSale ? own.formatted_original_price || "" : "",
+    priceText: own && !isFree ? dotDecimals(own.formatted_final_price) : "",
+    oldPriceText: onSale ? dotDecimals(own.formatted_original_price) : "",
     discount: onSale ? discount : isFree || !own ? null : 0,
     saleEnds: onSale && sale && sale.discount_end_date ? dayOf(sale.discount_end_date * 1000) : "",
     bundles,
@@ -121,7 +127,7 @@ const NO_OFFERS = { editionTitle: "", editions: [], isFree: false, price: null, 
 // ---------- Price and bundles on screen ----------
 
 function priceLabel(item) {
-  return item.isFree ? "Free" : item.priceText || "Price unavailable";
+  return item.isFree ? "Free" : dotDecimals(item.priceText) || "Price unavailable";
 }
 
 // Right side of a Play later row: "$12.49", "Free", "Price unavailable" (the discount is a tag) or "Owned".
@@ -154,6 +160,77 @@ function editionsNode(item) {
   return el("div", {}, ...editions.map((e) => addPrice(el("div", {}, `${e.title} · `), e)));
 }
 
+// ---------- Money in your country's currency ----------
+// Steam's own prices arrive already written out (like "2 880,00₸"); totals are written here.
+
+const COUNTRIES = [
+  // code, name, currency, how numbers are written there
+  ["AU", "Australia", "AUD", "en-AU"], ["BR", "Brazil", "BRL", "pt-BR"], ["CA", "Canada", "CAD", "en-CA"],
+  ["CN", "China", "CNY", "zh-CN"], ["DE", "Germany (euro)", "EUR", "de-DE"], ["IN", "India", "INR", "en-IN"],
+  ["JP", "Japan", "JPY", "ja-JP"], ["KZ", "Kazakhstan", "KZT", "ru-KZ"], ["PL", "Poland", "PLN", "pl-PL"],
+  ["RU", "Russia", "RUB", "ru-RU"], ["TR", "Turkey", "USD", "en-US"], ["UA", "Ukraine", "UAH", "uk-UA"],
+  ["GB", "United Kingdom", "GBP", "en-GB"], ["US", "United States", "USD", "en-US"]
+];
+
+// The country chosen in Settings (United States if none).
+function steamCountry() {
+  const code = loadApiKeys().country || "US";
+  return COUNTRIES.find((c) => c[0] === code) || COUNTRIES.find((c) => c[0] === "US");
+}
+
+// 288000 -> "2 880,00 ₸" (Steam counts in hundredths, like cents).
+function formatMoney(cents, currency) {
+  const [, , mine, locale] = steamCountry();
+  try {
+    return dotDecimals(new Intl.NumberFormat(locale, { style: "currency", currency: currency || mine }).format(cents / 100));
+  } catch (e) {
+    return `${(cents / 100).toFixed(2)} ${currency || mine}`;
+  }
+}
+
+// ---------- What packages contain (editions, passes) ----------
+
+const packageCache = new Map(); // package number -> Promise of the Steam numbers inside (null = unknown)
+
+// Ids -> a Map of package number -> list of Steam numbers inside. 50 per request.
+function packageContents(ids) {
+  const missing = [...new Set(ids)].filter((id) => !packageCache.has(id));
+  for (let i = 0; i < missing.length; i += 50) {
+    const chunk = missing.slice(i, i + 50);
+    const request = steamJson("/packages", { ids: chunk.join(",") }).then((data) =>
+      new Map(((data.response && data.response.store_items) || []).map((s) => [s.id, s.included_appids || null])));
+    for (const id of chunk) {
+      const one = request.then((found) => found.get(id) || null);
+      packageCache.set(id, one);
+      one.catch(() => packageCache.delete(id)); // failed: try again next time
+    }
+  }
+  return Promise.all(ids.map((id) => packageCache.get(id)))
+    .then((lists) => new Map(ids.map((id, i) => [id, lists[i]])));
+}
+
+// What one edition contains, as far as Steam says: { hasGame, dlc: [Steam numbers], known }.
+// If Steam lists only the game itself, it may still contain DLC (Steam doesn't always say).
+function autoEditionInfo(item, apps) {
+  if (!apps) return { hasGame: true, dlc: [], known: false };
+  const hasGame = apps.includes(item.id);
+  const dlc = apps.filter((id) => id !== item.id);
+  return { hasGame, dlc, known: !hasGame || dlc.length > 0 };
+}
+
+// Your own ticks win over Steam's info (item.editionDlc: { edition number: { game, dlc } }).
+function editionInfo(item, e, apps) {
+  const manual = (item.editionDlc || {})[e.id];
+  if (Array.isArray(manual)) return { hasGame: true, dlc: manual, known: true }; // saved by an older version
+  if (manual) return { hasGame: manual.game !== false, dlc: manual.dlc || [], known: true };
+  return autoEditionInfo(item, apps);
+}
+
+function editionContents(item) {
+  const ids = (item.editions || []).map((e) => e.id).filter(Boolean);
+  return ids.length > 1 ? packageContents(ids).catch(() => new Map()) : Promise.resolve(new Map());
+}
+
 // ---------- Bundles section (bottom of the details; each bundle opens on tap) ----------
 
 const bundleCache = new Map();      // bundle key -> Promise of the games inside (kept while the app is open)
@@ -181,7 +258,7 @@ function loadBundle(key) {
 }
 
 function bundlesSection(item) {
-  const bundles = item.bundles || [];
+  const bundles = [...(item.bundles || [])].sort((a, b) => (a.cents || 0) - (b.cents || 0)); // cheapest first
   if (!bundles.length) return [];
   if (!openBundlesBy.has(item.id)) openBundlesBy.set(item.id, new Set());
   const open = openBundlesBy.get(item.id);
@@ -191,15 +268,18 @@ function bundlesSection(item) {
     const key = b.key || b.url;
     function draw() {
       const isOpen = open.has(key);
-      const info = [b.games > 1 && `${b.games} games`, b.price, b.discount > 0 && `−${b.discount}%`].filter(Boolean);
+      // Title on the left (at most 60% wide), price and discount always on the right.
       block.replaceChildren(el("button", {
-        type: "button", class: "season-btn",
+        type: "button", class: "season-btn related-btn",
         onclick: () => {
           if (isOpen) open.delete(key);
           else open.add(key);
           draw();
         }
-      }, (isOpen ? "▾ " : "▸ ") + [b.title, ...info].join(" · ")));
+      },
+      el("span", { class: "bundle-title" }, (isOpen ? "▾ " : "▸ ") + b.title),
+      el("span", { class: "bundle-right" }, dotDecimals(b.price),
+        ...(b.discount > 0 ? [" (", el("span", { class: "price-off" }, `−${b.discount}%`), ")"] : []))));
       if (isOpen) block.append(bundleDetails(b));
     }
     draw();
@@ -208,7 +288,7 @@ function bundlesSection(item) {
   return [section];
 }
 
-// One opened bundle: what's inside, with prices, and what you save. Things you own cost nothing.
+// One opened bundle: games, then DLC, with prices, and what you save. Things you own cost nothing.
 function bundleDetails(b) {
   const contents = el("div", {}, el("span", { class: "hint" }, "Loading…"));
   const body = el("div", { class: "season-body" }, contents,
@@ -217,28 +297,46 @@ function bundleDetails(b) {
     contents.replaceChildren();
     return body;
   }
-  loadBundle(b.key).then((games) => {
+  loadBundle(b.key).then(async (games) => {
+    // Which editions really contain each game, to find cheaper ways to buy it.
+    const editionIds = games.filter((g) => STEAM_GAME_TYPES.includes(g.type))
+      .flatMap((g) => (g.editions || []).map((e) => e.id)).filter(Boolean);
+    const appsById = editionIds.length ? await packageContents(editionIds).catch(() => new Map()) : new Map();
+
     contents.replaceChildren();
     const saved = new Map(current.items.map((i) => [i.id, i]));
+    const rows = { games: [], dlc: [] };
     for (const g of games) {
       const entry = saved.get(g.id);
+      const isGame = STEAM_GAME_TYPES.includes(g.type);
       // Show the edition the bundle uses, with its price.
       const used = g.inBundle && !g.isFree ? g.inBundle : g;
       const ownCents = g.price === null ? null : Math.round(g.price * 100);
       g.shownCents = used === g ? ownCents : used.cents;
-      g.cheapestCents = ownCents === null ? g.shownCents : Math.min(ownCents, g.shownCents);
-      const isGame = STEAM_GAME_TYPES.includes(g.type);
+      // The cheapest way to buy it by itself: any edition that contains it.
+      const prices = [g.shownCents, ownCents];
+      if (isGame) {
+        for (const e of g.editions || []) {
+          const apps = appsById.get(e.id);
+          if (apps && apps.includes(g.id)) prices.push(e.cents);
+        }
+      }
+      const known = prices.filter((c) => c !== null && c !== undefined);
+      g.cheapestCents = known.length ? Math.min(...known) : null;
+
       const price = el("div", { class: "hint bundle-price" });
       if (ownsApp(g.id)) price.append(el("strong", {}, "Owned"));
       else addPrice(price, used);
       if (entry) price.append(entry.list === "mine" ? " · In My list" : " · In Play later");
-      contents.append(el("div", { class: "bundle-game" },
+      rows[isGame ? "games" : "dlc"].push(el("div", { class: "bundle-game" },
         el("div", {}, isGame ? used.title : g.title, price),
         // Games: add to a list (it then asks if you own it). DLC: mark as owned.
         !isGame ? ownButton(g.id)
           : !entry ? el("button", { type: "button", class: "link-btn", onclick: () => openQuickAddModal(LIST_CONFIGS.games, g.id, g.title) }, "+ Add")
           : null));
     }
+    if (rows.games.length) contents.append(el("h5", { class: "group-label" }, `Games (${rows.games.length})`), ...rows.games);
+    if (rows.dlc.length) contents.append(el("h5", { class: "group-label" }, `DLC (${rows.dlc.length})`), ...rows.dlc);
 
     const left = games.filter((g) => !ownsApp(g.id)); // what you don't own yet
     if (!left.length) {
@@ -248,23 +346,23 @@ function bundleDetails(b) {
     const partOwned = left.length < games.length;
     if (partOwned && b.wholeOnly) {
       contents.prepend(el("div", { class: "my-row" },
-        `Steam sells this one only as a whole, so you may have to pay the full price (${b.price}).`));
+        `Steam sells this one only as a whole, so you may have to pay the full price (${dotDecimals(b.price)}).`));
     }
     // Only when everything left has its own price, otherwise the sum would be misleading.
     if (!b.cents || !left.every((g) => g.shownCents !== null)) return;
     const total = (name) => left.reduce((sum, g) => sum + g[name], 0);
     const separately = total("shownCents");
-    const cheapest = total("cheapestCents");
+    const cheapest = left.every((g) => g.cheapestCents !== null) ? total("cheapestCents") : separately;
 
     // Your price: the full one, or (if you own a part) the rest with the bundle's discount.
     let yours = b.cents;
     if (partOwned && !b.wholeOnly) {
       yours = Math.round(separately * (1 - (b.percent || 0) / 100));
-      contents.append(el("div", { class: "my-row" }, el("strong", {}, `Your price: about ${dollars(yours / 100)}`)));
+      contents.append(el("div", { class: "my-row" }, el("strong", {}, `Your price: about ${formatMoney(yours)}`)));
     }
-    const compare = (label, cents) => contents.append(el("div", { class: "my-row" }, `${label}: ${dollars(cents / 100)}. `,
-      cents > yours ? el("strong", {}, `The bundle saves you ${dollars((cents - yours) / 100)}.`)
-        : cents < yours ? el("strong", {}, `The bundle costs ${dollars((yours - cents) / 100)} more.`)
+    const compare = (label, cents) => contents.append(el("div", { class: "my-row" }, `${label}: ${formatMoney(cents)}. `,
+      cents > yours ? el("strong", {}, `The bundle saves you ${formatMoney(cents - yours)}.`)
+        : cents < yours ? el("strong", {}, `The bundle costs ${formatMoney(yours - cents)} more.`)
         : "Same price as the bundle."));
     compare("Bought separately", separately);
     if (cheapest < separately) compare("With cheaper editions", cheapest); // see Editions in that game's details
@@ -366,6 +464,9 @@ function openOwnedModal(item) {
 
 // ---------- DLC section (opens on tap) ----------
 
+// Words that usually mean a pass or pack containing other DLC (left out of the DLC total).
+const PASS_WORDS = /\b(pass|bundle|collection|complete|upgrade|deluxe|ultimate|edition)\b/i;
+
 const dlcCache = new Map(); // game id -> Promise of its DLC (kept while the app is open)
 const openDlc = new Set();  // games whose DLC list is open
 
@@ -383,6 +484,14 @@ function loadDlc(item) {
     for (let i = 0; i < ids.length; i += 50) { // 50 per request
       const infoById = await steamItems(ids.slice(i, i + 50));
       for (const m of infoById.values()) list.push(Object.assign({ id: m.appid, title: m.name }, steamOffers(m)));
+    }
+    // A pass: Steam says it contains other DLC, or its name says so.
+    const packIds = list.map((d) => (d.editions[0] || {}).id).filter(Boolean);
+    const appsById = packIds.length ? await packageContents(packIds).catch(() => new Map()) : new Map();
+    for (const d of list) {
+      const apps = appsById.get((d.editions[0] || {}).id) || [];
+      d.contains = apps.filter((id) => id !== d.id);
+      d.isPass = d.contains.length > 0 || PASS_WORDS.test(d.title);
     }
     return list;
   })();
@@ -413,78 +522,92 @@ function dlcSection(item) {
 
 function dlcDetails(item) {
   const body = el("div", { class: "season-body" }, el("span", { class: "hint" }, "Loading…"));
-  loadDlc(item).then((dlc) => {
+  loadDlc(item).then(async (dlc) => {
+    const editionApps = await editionContents(item);
     body.replaceChildren();
     if (!dlc.length) { body.append(el("p", { class: "hint" }, "Steam doesn't show any DLC right now.")); return; }
-    for (const d of dlc) {
+    const titleOf = new Map(dlc.map((d) => [d.id, d.title]));
+    const row = (d) => {
       const price = el("div", { class: "hint bundle-price" });
       if (ownsApp(d.id)) price.append(el("strong", {}, "Owned"));
       else addPrice(price, d);
-      body.append(el("div", { class: "bundle-game" }, el("div", {}, d.title, price), ownButton(d.id)));
+      const inside = d.contains.map((id) => titleOf.get(id)).filter(Boolean);
+      if (inside.length) price.append(el("div", {}, "Includes: " + inside.join(", ")));
+      return el("div", { class: "bundle-game" }, el("div", {}, d.title, price), ownButton(d.id));
+    };
+    const singles = dlc.filter((d) => !d.isPass);
+    const passes = dlc.filter((d) => d.isPass);
+    if (singles.length) {
+      if (passes.length) body.append(el("h5", { class: "group-label" }, `DLC (${singles.length})`));
+      body.append(...singles.map(row));
     }
-    const left = dlc.filter((d) => !ownsApp(d.id));
+    if (passes.length) body.append(el("h5", { class: "group-label" }, `Passes and packs (${passes.length})`), ...passes.map(row));
+
+    // The total of the single DLC you don't own (passes would count the same DLC twice).
+    const left = singles.filter((d) => !ownsApp(d.id));
     if (left.length > 1 && left.every((d) => d.price !== null)) {
-      body.append(
-        el("div", { class: "my-row" }, el("strong", {}, left.length < dlc.length ? "All you don't own: " : "All together: "),
-          dollars(left.reduce((sum, d) => sum + d.price, 0))),
-        el("p", { class: "hint" }, "A pass on this list may already include other DLC on it."));
+      body.append(el("div", { class: "my-row" },
+        el("strong", {}, left.length < singles.length ? "All DLC you don't own: " : "All DLC separately: "),
+        formatMoney(left.reduce((sum, d) => sum + Math.round(d.price * 100), 0))));
+      if (passes.length) body.append(el("p", { class: "hint" }, "Passes and packs are left out of this total."));
     }
-    body.append(...editionComparison(item, dlc));
+    body.append(...editionComparison(item, dlc, editionApps));
   }).catch((e) => body.replaceChildren(el("span", { class: "hint" }, e.message)));
   return body;
 }
 
-// ---------- Editions that include DLC ----------
-// Steam doesn't say which DLC an edition includes, so you tick it once; it's saved in
-// item.editionDlc: { edition number: [DLC numbers] }.
+// ---------- Editions: what each contains, and whether it's worth it ----------
 
-function editionComparison(item, dlc) {
+function editionComparison(item, dlc, appsById) {
   const editions = (item.editions || []).filter((e) => e.id);
   if (editions.length < 2) return [];
-  const contents = item.editionDlc || {};
-  const included = (e) => dlc.filter((d) => (contents[e.id] || []).includes(d.id));
-  const plain = editions.filter((e) => !included(e).length).sort((a, b) => a.cents - b.cents)[0]; // the game without DLC
+  const byId = new Map(dlc.map((d) => [d.id, d]));
+  const infos = editions.map((e) => Object.assign({ e, auto: autoEditionInfo(item, appsById.get(e.id)) },
+    editionInfo(item, e, appsById.get(e.id))));
+  // The game without any DLC: the cheapest edition that has the game and nothing else.
+  const plain = infos.filter((x) => x.hasGame && !x.dlc.length).map((x) => x.e).sort((a, b) => a.cents - b.cents)[0];
   const parts = [];
-  for (const e of editions) {
-    const inside = included(e);
-    if (!inside.length) continue;
+  for (const x of infos) {
+    const inside = x.dlc.map((id) => byId.get(id)).filter(Boolean);
+    if (!inside.length) continue; // just the game, or nothing known
+    const names = inside.length === dlc.length ? "all of this DLC" : inside.map((d) => d.title).join(", ");
+    parts.push(el("div", { class: "my-row" }, el("strong", {}, x.e.title),
+      x.hasGame ? `: the game + ${names}.` : `: DLC only, no game (${names}).`));
+    if (!inside.every((d) => d.price !== null) || (x.hasGame && !plain)) continue;
+    const separately = (x.hasGame ? plain.cents : 0) + inside.reduce((sum, d) => sum + Math.round(d.price * 100), 0);
+    const difference = separately - x.e.cents;
     parts.push(el("div", { class: "my-row" },
-      inside.length === dlc.length ? "All of this DLC is in " : `${inside.map((d) => d.title).join(", ")}: in `,
-      el("strong", {}, e.title), "."));
-    if (plain && inside.every((d) => d.price !== null)) {
-      const separately = plain.cents + Math.round(inside.reduce((sum, d) => sum + d.price * 100, 0));
-      const difference = separately - e.cents;
-      parts.push(el("div", { class: "my-row" },
-        `${plain.title} with this DLC separately: ${dollars(separately / 100)}. ${e.title}: ${dollars(e.cents / 100)}. `,
-        el("strong", {}, difference > 0 ? `The edition saves you ${dollars(difference / 100)}.`
-          : difference < 0 ? `The edition costs ${dollars(-difference / 100)} more.` : "Same price.")));
-    }
+      `${x.hasGame ? `${plain.title} with this DLC` : "This DLC"} separately: ${formatMoney(separately)}. ${x.e.title}: ${formatMoney(x.e.cents)}. `,
+      el("strong", {}, difference > 0 ? `The edition saves you ${formatMoney(difference)}.`
+        : difference < 0 ? `The edition costs ${formatMoney(-difference)} more.` : "Same price.")));
   }
-  parts.push(el("button", { type: "button", class: "link-btn", onclick: () => openEditionsModal(item, dlc, editions) },
-    "Set which DLC an edition includes"));
+  parts.push(el("button", { type: "button", class: "link-btn", onclick: () => openEditionsModal(item, dlc, infos) },
+    "Set what each edition includes"));
   return parts;
 }
 
-function openEditionsModal(item, dlc, editions) {
-  const saved = item.editionDlc || {};
-  const blocks = editions.map((e) => {
-    const rows = dlc.map((d) => Object.assign({ id: d.id }, checkRow(d.title, (saved[e.id] || []).includes(d.id))));
-    const list = el("div", {},
-      el("button", { type: "button", class: "link-btn", onclick: () => rows.forEach((r) => { r.box.checked = true; }) }, "Select all"),
+// Your own ticks are saved only where they differ from what Steam says.
+function openEditionsModal(item, dlc, infos) {
+  const blocks = infos.map((x) => {
+    const game = checkRow("Includes the base game", x.hasGame);
+    const rows = dlc.map((d) => Object.assign({ id: d.id }, checkRow(d.title, x.dlc.includes(d.id))));
+    const list = el("div", {}, game.node,
+      el("button", { type: "button", class: "link-btn", onclick: () => rows.forEach((r) => { r.box.checked = true; }) }, "Select all DLC"),
       ...rows.map((r) => r.node));
     list.hidden = true;
-    const header = el("button", { type: "button", class: "season-btn" }, "▸ " + e.title);
+    const label = x.e.title + (x.known ? "" : " · not filled in");
+    const header = el("button", { type: "button", class: "season-btn" }, "▸ " + label);
     header.addEventListener("click", () => {
       list.hidden = !list.hidden;
-      header.textContent = (list.hidden ? "▸ " : "▾ ") + e.title;
+      header.textContent = (list.hidden ? "▸ " : "▾ ") + label;
     });
-    return { e, rows, node: el("div", {}, header, list) };
+    return { x, game, rows, node: el("div", {}, header, list) };
   });
   const cancelBtn = el("button", { type: "button", class: "secondary" }, "Cancel");
   const saveBtn = el("button", { type: "button" }, "Save");
   const modal = openModal(
     el("h2", {}, "What each edition includes"),
-    el("p", { class: "hint" }, "Steam doesn't say, so check the game's page and tick the DLC. Don't tick a pass together with the DLC inside it."),
+    el("p", { class: "hint" }, "Filled in from Steam where it says. For the rest, check the game's Steam page. Don't tick a pass together with the DLC inside it."),
     ...blocks.map((b) => b.node),
     el("div", { class: "buttons modal-buttons" }, cancelBtn, saveBtn)
   );
@@ -493,16 +616,16 @@ function openEditionsModal(item, dlc, editions) {
     const editionDlc = {};
     for (const b of blocks) {
       const ids = b.rows.filter((r) => r.box.checked).map((r) => r.id);
-      if (ids.length) editionDlc[b.e.id] = ids;
+      const same = b.game.box.checked === b.x.auto.hasGame &&
+        ids.length === b.x.auto.dlc.filter((id) => dlc.some((d) => d.id === id)).length &&
+        ids.every((id) => b.x.auto.dlc.includes(id));
+      if (!same) editionDlc[b.x.e.id] = { game: b.game.box.checked, dlc: ids };
     }
     item.editionDlc = editionDlc;
     await saveItem(LIST_CONFIGS.games, item);
     modal.close();
     refreshItems();
   });
-}
-function dollars(amount) {
-  return "$" + amount.toFixed(2);
 }
 
 // ---------- IsThereAnyDeal: discount history and Steam keys (Play later only) ----------
@@ -537,6 +660,10 @@ function itadSection(item) {
   loadItad(item.id).then((data) => {
     if (!data.found) { box.remove(); return; }
     const parts = [...historyPart(data.history), ...keysPart(data.prices, item), ...keyBundlesPart(data.bundles, data.gid)];
+    const [cc, countryName] = steamCountry();
+    if (parts.length && data.country && data.country !== cc) {
+      parts.push(el("p", { class: "hint" }, `IsThereAnyDeal doesn't cover ${countryName}, so these prices are for the United States.`));
+    }
     for (const problem of data.problems || []) parts.push(el("p", { class: "hint" }, problem));
     if (!parts.length) { box.remove(); return; }
     parts.push(el("a", { class: "source-link", href: `https://isthereanydeal.com/game/id:${data.gid}/`, target: "_blank", rel: "noopener" }, "Source: IsThereAnyDeal"));
@@ -549,7 +676,12 @@ function itadSection(item) {
 function historyPart(history) {
   const steps = (Array.isArray(history) ? history : [])
     .filter((h) => h.shop && h.shop.id === ITAD_STEAM_SHOP)
-    .map((h) => ({ time: Date.parse(h.timestamp), price: h.deal && h.deal.price ? h.deal.price.amount : null, cut: (h.deal && h.deal.cut) || 0 }))
+    .map((h) => ({
+      time: Date.parse(h.timestamp),
+      price: h.deal && h.deal.price ? h.deal.price.amount : null,
+      currency: h.deal && h.deal.price ? h.deal.price.currency : "",
+      cut: (h.deal && h.deal.cut) || 0
+    }))
     .sort((a, b) => a.time - b.time);
   const priced = steps.filter((s) => s.price !== null);
   if (!priced.length) return [];
@@ -576,26 +708,27 @@ function historyPart(history) {
   return [
     el("h4", {}, "Discount history"),
     el("div", { class: "my-row" }, el("strong", {}, "Lowest on Steam: "),
-      `${lowest.price === 0 ? "Free" : dollars(lowest.price)}${lowest.cut > 0 ? ` (−${lowest.cut}%)` : ""}, ${shortDate(dayOf(lowest.time))}`),
+      `${lowest.price === 0 ? "Free" : formatMoney(Math.round(lowest.price * 100), lowest.currency)}${lowest.cut > 0 ? ` (−${lowest.cut}%)` : ""}, ${shortDate(dayOf(lowest.time))}`),
     el("div", { class: "my-row" }, el("strong", {}, "Past sales: "), salesText)
   ];
 }
 
-// Up to 3 official shops that sell a Steam key cheaper than Steam itself.
+// Up to 3 official shops that sell a Steam key (cheaper than Steam, when the prices can be compared).
 function keysPart(prices, item) {
   const game = Array.isArray(prices) ? prices[0] : null;
+  const sameMoney = (d) => item.price !== null && d.price.currency === steamCountry()[2];
   const deals = ((game && game.deals) || [])
-    .filter((d) => d.shop && d.price && d.price.currency === "USD" && isOfficialShop(d.shop.name) && isSafeLink(d.url))
+    .filter((d) => d.shop && d.price && isOfficialShop(d.shop.name) && isSafeLink(d.url))
     .filter((d) => (d.drm || []).some((x) => x.name === "Steam"))
-    .filter((d) => item.price === null || d.price.amount < item.price)
+    .filter((d) => !sameMoney(d) || d.price.amount < item.price)
     .sort((a, b) => a.price.amount - b.price.amount)
     .slice(0, 3);
   if (!deals.length) return [];
   return [
-    el("h4", {}, item.price === null ? "Steam keys" : "Cheaper Steam keys"),
+    el("h4", {}, sameMoney(deals[0]) ? "Cheaper Steam keys" : "Steam keys"),
     ...deals.map((d) => el("div", { class: "my-row" },
       el("a", { href: d.url, target: "_blank", rel: "noopener" }, d.shop.name),
-      ` · ${dollars(d.price.amount)}` + (d.cut > 0 ? ` · −${d.cut}%` : "") +
+      ` · ${formatMoney(Math.round(d.price.amount * 100), d.price.currency)}` + (d.cut > 0 ? ` · −${d.cut}%` : "") +
         (d.voucher ? ` · with code ${d.voucher}` : ""))),
     el("p", { class: "hint" }, "Check that the key works in your country.")
   ];
@@ -611,10 +744,10 @@ function keyBundlesPart(bundles, gid) {
     el("h4", {}, "Bundles in other shops"),
     ...running.map((b) => {
       // The cheapest tier that has this game.
-      const tierPrices = (b.tiers || [])
-        .filter((t) => t.price && t.price.currency === "USD" && (t.games || []).some((g) => g.id === gid))
-        .map((t) => t.price.amount);
-      const info = [b.page.name, tierPrices.length && `from ${dollars(Math.min(...tierPrices))}`,
+      const tiers = (b.tiers || [])
+        .filter((t) => t.price && (t.games || []).some((g) => g.id === gid))
+        .sort((x, y) => x.price.amount - y.price.amount);
+      const info = [b.page.name, tiers.length && `from ${formatMoney(Math.round(tiers[0].price.amount * 100), tiers[0].price.currency)}`,
         b.expiry && `until ${formatDate(dayOf(Date.parse(b.expiry)))}`].filter(Boolean);
       return el("div", { class: "my-row" },
         el("a", { href: b.url, target: "_blank", rel: "noopener" }, b.title), " · " + info.join(" · "));
@@ -626,22 +759,46 @@ function keyBundlesPart(bundles, gid) {
 
 function gameModalExtras(item, mode, { dates }) {
   let status = item.myStatus || "Ongoing";
+  // Achievements you've earned (only if the game has any).
+  const total = item.achievements || 0;
+  const achievementsInput = total
+    ? el("input", { type: "number", min: "0", max: String(total), value: Math.min(item.myAchievements || 0, total) })
+    : null;
   return {
     nodes: [
       el("h3", { class: "modal-label" }, "My status"),
-      segmented(MY_STATUSES.map((s) => ({ value: s, label: s })), status, (value) => { status = value; })
-    ],
+      segmented(MY_STATUSES.map((s) => ({ value: s, label: s })), status, (value) => { status = value; }),
+      total ? el("h3", { class: "modal-label" }, "Achievements earned") : null,
+      total ? el("div", { class: "progress-row" }, achievementsInput, ` of ${total}`) : null
+    ].filter(Boolean),
     validate() {
       const [first, last] = dates;
       const bothOn = first.on.checked && last.on.checked && first.input.value && last.input.value;
-      return bothOn && last.input.value < first.input.value ? "\"Last played\" can't be before \"First played\"." : null;
+      if (bothOn && last.input.value < first.input.value) return "\"Last played\" can't be before \"First played\".";
+      if (achievementsInput) {
+        const earned = parseInt(achievementsInput.value, 10);
+        if (!Number.isInteger(earned) || earned < 0 || earned > total) return `Achievements must be a number from 0 to ${total}.`;
+      }
+      return null;
     },
     apply(item) {
       item.myStatus = status;
+      if (achievementsInput) item.myAchievements = parseInt(achievementsInput.value, 10);
       // Moved to My list: counts as owned, even if you said "No" while it was in Play later.
       if (mode === "done" && !ownsApp(item.id)) saveOwned(new Map([[item.id, true]]));
     }
   };
+}
+
+// For the Offers filter: On sale, In a bundle, Free, Owned / Not owned.
+function offerValues(item) {
+  const owned = ownsApp(item.id);
+  return [
+    item.discount > 0 && !owned && "On sale",
+    (item.bundles || []).length && "In a bundle",
+    item.isFree && "Free",
+    owned ? "Owned" : "Not owned"
+  ].filter(Boolean);
 }
 
 // ---------- The Games list ----------
@@ -711,6 +868,7 @@ LIST_CONFIGS.games = {
     const d = extra && extra[id] && extra[id].data;
     if (d) {
       details.dlcIds = d.dlc || [];
+      details.achievements = (d.achievements && d.achievements.total) || 0;
       details.genres = (d.genres || []).map((g) => g.description).filter((g) => g !== "Free To Play");
       details.metacritic = (d.metacritic && d.metacritic.score) || null;
       details.ageRating = Number(d.required_age) > 0 ? `${d.required_age}+` : "";
@@ -782,17 +940,37 @@ LIST_CONFIGS.games = {
     ["Genres", item.genres],
     ["Steam reviews", item.reviewPercent ? `${item.reviewPercent}% positive` + (item.reviewLabel ? ` (${item.reviewLabel})` : "") : ""],
     ["Metacritic", item.metacritic ? `${item.metacritic} / 100` : ""],
+    ["Achievements", item.list === "later" && item.achievements ? String(item.achievements) : ""], // My list: in your own part
     ["Age rating", item.ageRating]
   ],
 
-  // Your own part of the details (My list only).
-  myRows: (item) => [
-    ["My status", item.myStatus],
-    ["My rating", `★ ${formatRating(item.myRating || 0)} / 10`],
-    ["Review", item.review, "justify"],
-    ["First played", item.firstPlayed ? formatDate(item.firstPlayed) : "—"],
-    ["Last played", item.lastPlayed ? formatDate(item.lastPlayed) : "—"]
-  ],
+  // Your own part of the details (My list only), with the +1 and "Played today" buttons.
+  myRows(item, ctx) {
+    const total = item.achievements || 0;
+    const earned = Math.min(item.myAchievements || 0, total);
+    const plusOne = el("button", {
+      type: "button", class: "plus-one", disabled: earned >= total,
+      onclick: async () => {
+        item.myAchievements = Math.min((item.myAchievements || 0) + 1, total);
+        await ctx.save();
+      }
+    }, "+1");
+    const playedToday = item.myStatus === "Ongoing" ? el("button", {
+      type: "button", class: "plus-one", disabled: item.lastPlayed === todayString(),
+      onclick: async () => {
+        item.lastPlayed = todayString();
+        await ctx.save();
+      }
+    }, "Played today") : null;
+    return [
+      ["My status", item.myStatus],
+      ["Achievements", total ? el("span", {}, `${earned}/${total} `, plusOne) : ""],
+      ["My rating", `★ ${formatRating(item.myRating || 0)} / 10`],
+      ["Review", item.review, "justify"],
+      ["First played", item.firstPlayed ? formatDate(item.firstPlayed) : "—"],
+      ["Last played", el("span", {}, item.lastPlayed ? formatDate(item.lastPlayed) : "—", playedToday ? " " : null, playedToday)]
+    ];
+  },
 
   detailExtras: (item) => [...itadSection(item), ...dlcSection(item), ...bundlesSection(item)],
 
@@ -810,7 +988,7 @@ LIST_CONFIGS.games = {
   ],
 
   filters: [
-    { key: "offers", label: "Price" },
+    { key: "offerFilter", label: "Offers", values: offerValues },
     { key: "developers", label: "Developers" },
     { key: "publishers", label: "Publishers" },
     { key: "platforms", label: "Platforms" },

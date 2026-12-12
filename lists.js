@@ -421,6 +421,11 @@ function matchesSearch(item) {
          (item.originalTitle || "").toLowerCase().includes(q);
 }
 
+// A filter's values for one entry: worked out by the list (e.g. Games: Owned) or simply saved.
+function filterValues(item, f) {
+  return f.values ? f.values(item) : valuesOf(item, f.key);
+}
+
 // Different filters must ALL match; choices inside one filter match ANY.
 function matchesFilters(item) {
   const filters = getFilters();
@@ -429,7 +434,7 @@ function matchesFilters(item) {
     if (f.type === "min") {
       if (chosen > 0 && !(item[f.key] > chosen)) return false;
     } else if (chosen && chosen.size) {
-      if (!valuesOf(item, f.key).some((v) => chosen.has(v))) return false;
+      if (!filterValues(item, f).some((v) => chosen.has(v))) return false;
     }
   }
   return true;
@@ -878,7 +883,7 @@ function openFilterModal() {
     } else {
       const counts = new Map();
       for (const item of inTab) {
-        for (const v of new Set(valuesOf(item, f.key))) counts.set(v, (counts.get(v) || 0) + 1);
+        for (const v of new Set(filterValues(item, f))) counts.set(v, (counts.get(v) || 0) + 1);
       }
       const values = [...counts.entries()].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])));
       if (!values.length) section.append(el("p", { class: "hint" }, "Nothing to filter yet."));

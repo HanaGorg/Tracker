@@ -22,6 +22,48 @@ window.addEventListener("unhandledrejection", (e) => {
   showErrorBar(String((e.reason && e.reason.message) || e.reason));
 });
 
+// ---------- "×" in text boxes ----------
+// Every text box gets a small × on the right while it has text; tapping it empties the box.
+// Boxes added later (pop-ups, editing a task) get one automatically.
+
+const CLEARABLE = 'input[type="text"], input[type="search"]';
+
+function addClearButton(input) {
+  if (input.dataset.clearable) return;
+  input.dataset.clearable = "1";
+  if (!input.placeholder) input.placeholder = " "; // lets the CSS hide the × while the box is empty
+  const hadFocus = document.activeElement === input;
+  const wrap = document.createElement("span");
+  wrap.className = "clear-wrap";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "clear-x";
+  button.tabIndex = -1;
+  button.setAttribute("aria-label", "Clear");
+  button.textContent = "×";
+  button.addEventListener("pointerdown", (e) => e.preventDefault()); // keep the keyboard open
+  button.addEventListener("click", () => {
+    input.value = "";
+    input.dispatchEvent(new Event("input", { bubbles: true })); // e.g. the search updates the list
+    input.focus();
+  });
+  input.parentNode.insertBefore(wrap, input);
+  wrap.append(input, button);
+  if (hadFocus) input.focus();
+}
+
+function addClearButtons(root) {
+  if (root.matches && root.matches(CLEARABLE)) addClearButton(root);
+  if (root.querySelectorAll) root.querySelectorAll(CLEARABLE).forEach(addClearButton);
+}
+
+addClearButtons(document);
+new MutationObserver((changes) => {
+  for (const change of changes) {
+    for (const node of change.addedNodes) if (node.nodeType === 1) addClearButtons(node);
+  }
+}).observe(document.body, { childList: true, subtree: true });
+
 // ---------- Dates and ids ----------
 
 // Today's date as text, like "2026-12-03".

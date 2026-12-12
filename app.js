@@ -80,6 +80,13 @@ tmdbInput.value = savedKeys.tmdb || "";
 steamInput.value = savedKeys.steam || "";
 itadInput.value = savedKeys.itad || "";
 
+// The country for game prices (the list is in games.js).
+const countrySelect = document.getElementById("key-country");
+for (const [code, name, currency] of COUNTRIES) {
+  countrySelect.append(new Option(`${name} (${currency})`, code));
+}
+countrySelect.value = savedKeys.country || "US";
+
 // Try a key. Returns the answer's status number (200 = fine, 401 = key refused, 500+ = their
 // site has problems), or null if there was no answer (within 20 seconds).
 async function tryRequest(makeRequest) {
@@ -101,7 +108,14 @@ function keyResult(name, key, status) {
 }
 
 document.getElementById("keys-save").addEventListener("click", async () => {
-  const keys = { tmdb: tmdbInput.value.trim(), steam: steamInput.value.trim(), itad: itadInput.value.trim() };
+  const keys = { tmdb: tmdbInput.value.trim(), steam: steamInput.value.trim(), itad: itadInput.value.trim(), country: countrySelect.value };
+  if (keys.country !== (loadApiKeys().country || "US")) {
+    // New country: forget prices loaded in the old currency, and update the games soon.
+    localStorage.removeItem("myTrackerRefreshed-games");
+    bundleCache.clear();
+    dlcCache.clear();
+    itadCache.clear();
+  }
   saveApiKeys(keys);
 
   const status = document.getElementById("keys-status");

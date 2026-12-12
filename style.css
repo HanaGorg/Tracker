@@ -287,6 +287,9 @@ li.details { padding: 12px 4px 16px; background: #fafafb; }
 .bundle-game { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 4px 0; font-size: 14px; }
 .bundle-price { margin: 0; }
 .bundle-game .link-btn { flex-shrink: 0; white-space: nowrap; min-height: 32px; }
+.bundle-title { max-width: 60%; text-align: left; }
+.bundle-right { white-space: nowrap; text-align: right; }
+.group-label { font-size: 13px; color: #888; font-weight: 600; margin: 10px 0 2px; }
 .check-row { display: flex; align-items: center; gap: 10px; min-height: 44px; }
 .check-row input { width: 22px; height: 22px; flex-shrink: 0; }
 .season-body a, .source-link { font-size: 14px; }
@@ -408,6 +411,21 @@ textarea { width: 100%; box-sizing: border-box; resize: vertical; min-height: 90
 .field { display: block; margin: 12px 0; font-size: 14px; color: #555; }
 .field input { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; }
 .field a { font-size: 13px; }
+.field select { display: block; width: 100%; margin-top: 4px; }
+.field .clear-wrap { margin-top: 4px; }
+.field .clear-wrap input { margin-top: 0; }
+
+/* ---------- The "×" in text boxes ---------- */
+.clear-wrap { position: relative; display: flex; align-items: center; flex: 1; min-width: 0; }
+.clear-wrap > input { flex: 1; min-width: 0; width: 100%; box-sizing: border-box; padding-right: 34px; }
+.clear-wrap .clear-x {
+  min-height: 0; flex: none; /* not stretched by other button rules (e.g. in the search row) */
+  position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+  width: 24px; height: 24px; padding: 0; border-radius: 50%;
+  background: #c4c4c8; color: white; font-size: 17px; line-height: 24px;
+}
+.clear-wrap > input:placeholder-shown + .clear-x { display: none; } /* empty box: no × */
+input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; display: none; } /* the browser's own × */
 .status { font-size: 14px; color: #555; white-space: pre-line; }
 
 /* A row of equal-width buttons */
