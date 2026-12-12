@@ -58,8 +58,23 @@
 
       <!-- ===== Tasks ===== -->
       <section id="view-tasks" class="view">
-        <h1>Today</h1>
-        <p id="today-date"></p>
+        <div class="tasks-head">
+          <div>
+            <h1>Today</h1>
+            <p id="today-date"></p>
+          </div>
+          <!-- Opens the recurring tasks pop-up -->
+          <button type="button" id="recurring-btn" class="icon-btn" aria-label="Recurring tasks">
+            <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M15 3H5a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-6"/>
+              <path d="M7.5 8h6M7.5 12h4M7.5 16h2.5"/>
+              <path d="M19 4.2l1.8 1.8-7.3 7.3-2.5.7.7-2.5z"/>
+            </svg>
+          </button>
+        </div>
+
+        <!-- General | Education | Household | Creativity (filled in by tasks.js) -->
+        <nav id="task-tabs" class="list-tabs task-tabs" aria-label="Task categories"></nav>
 
         <!-- The text bar for today's to-dos -->
         <form id="add-form">
@@ -67,19 +82,14 @@
           <button type="submit">Add</button>
         </form>
 
+        <!-- Open / close the baby steps of every task (shown only when some task has steps) -->
+        <div id="steps-toggle" class="buttons steps-toggle" hidden>
+          <button type="button" id="open-all" class="secondary">Open all</button>
+          <button type="button" id="close-all" class="secondary">Close all</button>
+        </div>
+
         <!-- The list gets filled in by tasks.js -->
         <ul id="todo-list"></ul>
-
-        <!-- The pool of recurring tasks (click to open/close) -->
-        <details>
-          <summary>Recurring tasks (the pool)</summary>
-          <ul id="pool-list"></ul>
-          <form id="pool-form">
-            <input id="pool-title" type="text" placeholder="Task name" autocomplete="off">
-            every <input id="pool-days" type="number" min="1" value="2"> days
-            <button type="submit">Add to pool</button>
-          </form>
-        </details>
       </section>
 
       <!-- ===== Lists (Anime / Films / Series / Games) ===== -->

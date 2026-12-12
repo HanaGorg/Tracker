@@ -40,32 +40,11 @@ const filtersByList = {}; // chosen filters, kept per list while the app is open
 
 // ---------- Small helpers ----------
 
-// Make an element in one line: el("button", { class: "x", onclick: f }, "Text")
-function el(tag, props = {}, ...children) {
-  const e = document.createElement(tag);
-  for (const [name, value] of Object.entries(props)) {
-    if (name === "class") e.className = value;
-    else if (name.startsWith("on")) e.addEventListener(name.slice(2), value);
-    else if (name in e) e[name] = value;
-    else e.setAttribute(name, value);
-  }
-  for (const child of children) {
-    if (child !== null && child !== undefined && child !== false) e.append(child);
-  }
-  return e;
-}
+// el() and formatDate() live in common.js (Tasks uses them too).
 
 // 8 -> "8", 7.5 -> "7.5", 7.83 -> "7.8"
 function formatRating(r) {
   return Number.isInteger(r) ? String(r) : r.toFixed(1);
-}
-
-// "2026-12-06" -> "6 Dec 2026"
-function formatDate(s) {
-  if (!s) return "";
-  const [y, m, d] = s.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-GB",
-    { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 }
 
 // "2018-04-25" -> "April 2018"

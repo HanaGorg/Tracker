@@ -76,6 +76,45 @@ function todayString() {
   return `${year}-${month}-${day}`;
 }
 
+// "2026-12-06" -> "06.12.2026" (dates are saved as "YYYY-MM-DD" and only shown this way)
+function formatDate(s) {
+  if (!s) return "";
+  const [y, m, d] = s.slice(0, 10).split("-");
+  return `${d}.${m}.${y}`;
+}
+
+// "2026-12-06" plus 3 days -> "2026-12-09"
+function addDays(s, n) {
+  const [y, m, d] = s.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+}
+
+// Day of the week: 0 = Sunday, 1 = Monday, … 6 = Saturday.
+function weekdayOf(s) {
+  const [y, m, d] = s.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+}
+
+// How many days a month has (month 1-12).
+function daysInMonth(y, m) {
+  return new Date(Date.UTC(y, m, 0)).getUTCDate();
+}
+
+// Make an element in one line: el("button", { class: "x", onclick: f }, "Text")
+function el(tag, props = {}, ...children) {
+  const e = document.createElement(tag);
+  for (const [name, value] of Object.entries(props)) {
+    if (name === "class") e.className = value;
+    else if (name.startsWith("on")) e.addEventListener(name.slice(2), value);
+    else if (name in e) e[name] = value;
+    else e.setAttribute(name, value);
+  }
+  for (const child of children) {
+    if (child !== null && child !== undefined && child !== false) e.append(child);
+  }
+  return e;
+}
+
 // How many days from date A to date B (both "YYYY-MM-DD").
 function daysBetween(a, b) {
   const [y1, m1, d1] = a.split("-").map(Number);

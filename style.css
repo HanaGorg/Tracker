@@ -138,7 +138,7 @@ li {
 
 /* Big enough to tap with a finger (phones need ~44px) */
 .row input[type="checkbox"] { width: 26px; height: 26px; margin: 9px; flex-shrink: 0; cursor: pointer; }
-.row .title { flex: 1; }
+.row .title { flex: 1; min-width: 0; overflow-wrap: anywhere; } /* long text wraps onto the next line */
 
 /* The strikethrough effect for finished tasks */
 li.done .title { text-decoration: line-through; color: #aaa; }
@@ -163,9 +163,43 @@ li.done .age { opacity: 0.3; }
 .row.editing { touch-action: auto; }
 .edit-form { flex: 1; padding: 4px 0; }
 
-details { margin-top: 24px; }
-summary { cursor: pointer; font-weight: 600; }
 .empty { color: #999; font-style: italic; padding: 12px 4px; }
+
+/* ---------- Tasks: header, category tabs, baby steps, recurring pop-up ---------- */
+.tasks-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.icon-btn {
+  display: flex; align-items: center; justify-content: center;
+  min-width: 44px; min-height: 44px; padding: 0;
+  background: none; color: #3b6ef5;
+}
+/* Category tabs: the name, with how many are left underneath */
+.task-tabs .list-tab { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 46px; font-size: 13px; line-height: 1.2; }
+.tab-count { font-size: 11px; color: #999; min-height: 13px; }
+.list-tab.active .tab-count { color: #3b6ef5; }
+
+/* The ▾ that opens the baby steps */
+.steps-btn { flex-shrink: 0; min-width: 32px; min-height: 36px; padding: 0; background: none; color: #888; font-size: 16px; }
+li.steps-panel { overflow: visible; padding: 0 8px 8px 44px; background: #fafafb; }
+.step { font-size: 15px; min-height: 40px; }
+.step-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.step.done .step-title { text-decoration: line-through; color: #aaa; }
+.step.done .age { opacity: 0.3; }
+.steps-toggle { margin-top: 10px; }
+.steps-toggle button { min-height: 36px; font-size: 14px; }
+
+/* Editing a task: the name, then one box per baby step, then "+ baby step" and Save */
+.edit-form.edit-steps { flex-direction: column; align-items: stretch; }
+.edit-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+
+/* Recurring pop-up */
+.rule-list { margin: 0 0 8px; }
+.rule-row { padding: 8px 4px; }
+.rule-row .title { min-width: 0; }
+.rule-info { font-size: 12px; color: #888; margin-top: 2px; }
+.do-now { flex-shrink: 0; padding: 4px 12px; font-size: 14px; border-radius: 14px; min-height: 32px; }
+.num-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 6px 0; font-size: 15px; }
+.step-inputs { display: flex; flex-direction: column; gap: 6px; }
+.cancel-link { margin-top: 10px; align-self: center; }
 
 /* ---------- Tab row on the list page: Anime | Films | Series | Games ---------- */
 .list-tabs {
